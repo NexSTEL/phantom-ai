@@ -6,6 +6,7 @@ the response is normalized to the pair format used by SENTINEL/OVERMIND.
 from __future__ import annotations
 
 from typing import Any
+import asyncio
 from urllib.parse import quote
 
 import httpx
@@ -15,7 +16,8 @@ HEADERS = {
     "Accept": "application/json;version=20230203",
     "User-Agent": "PHANTOM-AI/0.3",
 }
-TIMEOUT = httpx.Timeout(18.0, connect=8.0)
+TIMEOUT = httpx.Timeout(30.0, connect=15.0)
+MAX_ATTEMPTS = 3
 
 
 def _number(value: Any) -> float:
@@ -102,12 +104,20 @@ def normalize_pool(pool: dict, included: dict | None = None,
 
 
 async def _get(client: httpx.AsyncClient, path: str, params: dict | None = None):
-    response = await client.get(f"{API}{path}", params=params)
-    response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise ValueError("Unexpected GeckoTerminal response")
-    return payload
+    """GET with bounded retries for transient connection/time-out failures."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            response = await client.get(f"{API}{path}", params=params)
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Unexpected GeckoTerminal response")
+            return payload
+        except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.ConnectError):
+            if attempt >= MAX_ATTEMPTS:
+                raise
+            await asyncio.sleep(0.75 * attempt)
+    raise RuntimeError("GeckoTerminal retry loop ended unexpectedly")
 
 
 async def get_token_pairs(token_address: str, chain_id: str | None = None):

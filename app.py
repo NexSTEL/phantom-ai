@@ -10,7 +10,7 @@ from sentinel import assess_pair
 app = FastAPI(
     title="PHANTOM AI",
     description="Autonomous Crypto Intelligence",
-    version="0.3.0",
+    version="0.3.1",
 )
 
 
