@@ -1,121 +1,87 @@
+"""Small standard-library router for PHANTOM AI (no FastAPI dependency)."""
 from datetime import datetime, timezone
-
-from fastapi import FastAPI, HTTPException, Query
-import httpx
+from urllib.parse import parse_qs
 
 from hunter import get_token_pairs, scan_latest
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-app = FastAPI(
-    title="PHANTOM AI",
-    description="Autonomous Crypto Intelligence",
-    version="0.3.1",
-)
+VERSION = "0.3.2"
 
 
-@app.get("/")
-async def home():
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def home():
     return {
-        "system": "PHANTOM AI",
-        "version": app.version,
-        "status": "online",
-        "data_source": "GeckoTerminal",
-        "agents": ["SENTINEL", "HUNTER", "OVERMIND"],
+        "system": "PHANTOM AI", "version": VERSION, "status": "online",
+        "data_source": "GeckoTerminal", "agents": ["SENTINEL", "HUNTER", "OVERMIND"],
     }
 
 
-@app.get("/health")
-async def health():
-    return {
-        "status": "healthy",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
+def health():
+    return {"status": "healthy", "version": VERSION, "timestamp": _now()}
 
 
-@app.get("/api/token/{token_address}")
-async def scan_token(
-    token_address: str,
-    chain_id: str | None = Query(default=None),
-):
-    if not token_address or len(token_address) > 100:
-        raise HTTPException(status_code=400, detail="Invalid token address")
-
-    try:
-        pairs = await get_token_pairs(token_address, chain_id)
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"GeckoTerminal returned HTTP {exc.response.status_code}",
-        ) from exc
-    except (httpx.RequestError, ValueError) as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"GeckoTerminal request failed: {type(exc).__name__}",
-        ) from exc
-
-    if not pairs:
-        raise HTTPException(
-            status_code=404,
-            detail="No GeckoTerminal pools found for this token/network",
-        )
-
-    results = []
-    for pair in pairs[:20]:
-        market = {
-            "chain": pair.get("chainId"),
-            "dex": pair.get("dexId"),
-            "pair_address": pair.get("pairAddress"),
-            "token": (pair.get("baseToken") or {}).get("name"),
-            "symbol": (pair.get("baseToken") or {}).get("symbol"),
-            "token_address": (pair.get("baseToken") or {}).get("address"),
-            "quote_token": (pair.get("quoteToken") or {}).get("symbol"),
-            "price_usd": pair.get("priceUsd"),
-            "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
-            "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
-            "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
-            "pair_created_at": pair.get("pairCreatedAt"),
-            "url": pair.get("url"),
-            "source": "GeckoTerminal",
-        }
-        results.append({
-            "market": market,
-            "sentinel": assess_pair(pair),
-            "overmind": analyze_pair(pair),
-        })
-
-    return {
-        "system": "PHANTOM AI",
-        "source": "GeckoTerminal",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "results_count": len(results),
-        "results": results,
-        "notice": (
-            "Market data and heuristic screening only; not a smart-contract "
-            "audit or investment advice."
-        ),
-    }
-
-
-@app.get("/api/hunt")
-async def hunt_tokens(
-    chain_id: str | None = Query(default=None),
-    limit: int = Query(default=3, ge=1, le=5),
-):
-    result = await scan_latest(chain_id=chain_id, limit=limit)
-    return {
-        "system": "PHANTOM AI",
-        "agent": "HUNTER",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "data": result,
-    }
-
-
-@app.get("/api/agents")
-async def agents():
+def agents():
     return {
         "SENTINEL": "Preliminary liquidity, volume and price-movement screening",
         "HUNTER": "Latest DEX pools and token market data from GeckoTerminal",
         "OVERMIND": "Combined heuristic market assessment",
         "data_source": "GeckoTerminal",
     }
+
+
+async def dispatch(path: str, query_string: str = ""):
+    params = parse_qs(query_string)
+    if path == "/":
+        return home(), 200
+    if path == "/health":
+        return health(), 200
+    if path == "/api/agents":
+        return agents(), 200
+    if path == "/api/hunt":
+        try:
+            limit = int((params.get("limit") or ["3"])[0])
+        except (TypeError, ValueError):
+            return {"error": "limit must be an integer"}, 400
+        if limit < 1 or limit > 3:
+            return {"error": "limit must be between 1 and 3"}, 400
+        chain_id = (params.get("chain_id") or [None])[0]
+        data = await scan_latest(chain_id=chain_id, limit=limit)
+        return {"system": "PHANTOM AI", "agent": "HUNTER", "timestamp": _now(), "data": data}, 200
+    if path.startswith("/api/token/"):
+        address = path[len("/api/token/"):]
+        if not address or len(address) > 100:
+            return {"error": "Invalid token address"}, 400
+        chain_id = (params.get("chain_id") or [None])[0]
+        try:
+            pairs = await get_token_pairs(address, chain_id)
+        except Exception as exc:
+            return {"error": f"GeckoTerminal request failed: {type(exc).__name__}"}, 502
+        if not pairs:
+            return {"error": "No GeckoTerminal pools found for this token/network"}, 404
+        results = []
+        for pair in pairs[:10]:
+            market = {
+                "chain": pair.get("chainId"), "dex": pair.get("dexId"),
+                "pair_address": pair.get("pairAddress"),
+                "token": (pair.get("baseToken") or {}).get("name"),
+                "symbol": (pair.get("baseToken") or {}).get("symbol"),
+                "token_address": (pair.get("baseToken") or {}).get("address"),
+                "quote_token": (pair.get("quoteToken") or {}).get("symbol"),
+                "price_usd": pair.get("priceUsd"),
+                "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
+                "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
+                "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
+                "pair_created_at": pair.get("pairCreatedAt"),
+                "url": pair.get("url"), "source": "GeckoTerminal",
+            }
+            results.append({"market": market, "sentinel": assess_pair(pair), "overmind": analyze_pair(pair)})
+        return {
+            "system": "PHANTOM AI", "source": "GeckoTerminal", "timestamp": _now(),
+            "results_count": len(results), "results": results,
+            "notice": "Heuristic market screening only; not a smart-contract audit or investment advice.",
+        }, 200
+    return {"error": "Not found", "path": path}, 404

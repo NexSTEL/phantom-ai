@@ -1,17 +1,13 @@
-
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "phantom-ai"
-version = "0.3.1"
-description = "Autonomous Crypto Intelligence"
+version = "0.3.2"
+description = "Autonomous Crypto Intelligence for Cloudflare Python Workers"
 requires-python = ">=3.13"
-dependencies = [
-    "fastapi",
-    "httpx",
-]
+dependencies = []
 
 [dependency-groups]
 dev = [
