@@ -1,16 +1,15 @@
-
 [project]
 name = "phantom-ai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Autonomous Crypto Intelligence"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi",
-    "requests"
+    "httpx",
 ]
 
 [dependency-groups]
 dev = [
     "workers-py",
-    "workers-runtime-sdk"
+    "workers-runtime-sdk",
 ]
