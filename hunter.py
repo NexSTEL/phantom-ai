@@ -6,7 +6,6 @@ the response is normalized to the pair format used by SENTINEL/OVERMIND.
 from __future__ import annotations
 
 from typing import Any
-import asyncio
 from urllib.parse import quote
 
 import httpx
@@ -16,8 +15,7 @@ HEADERS = {
     "Accept": "application/json;version=20230203",
     "User-Agent": "PHANTOM-AI/0.3",
 }
-TIMEOUT = httpx.Timeout(30.0, connect=15.0)
-MAX_ATTEMPTS = 3
+TIMEOUT = httpx.Timeout(8.0, connect=4.0)
 
 
 def _number(value: Any) -> float:
@@ -104,20 +102,12 @@ def normalize_pool(pool: dict, included: dict | None = None,
 
 
 async def _get(client: httpx.AsyncClient, path: str, params: dict | None = None):
-    """GET with bounded retries for transient connection/time-out failures."""
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        try:
-            response = await client.get(f"{API}{path}", params=params)
-            response.raise_for_status()
-            payload = response.json()
-            if not isinstance(payload, dict):
-                raise ValueError("Unexpected GeckoTerminal response")
-            return payload
-        except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.ConnectError):
-            if attempt >= MAX_ATTEMPTS:
-                raise
-            await asyncio.sleep(0.75 * attempt)
-    raise RuntimeError("GeckoTerminal retry loop ended unexpectedly")
+    response = await client.get(f"{API}{path}", params=params)
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("Unexpected GeckoTerminal response")
+    return payload
 
 
 async def get_token_pairs(token_address: str, chain_id: str | None = None):
@@ -164,23 +154,30 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
     return pairs
 
 
-async def scan_latest(chain_id: str | None = None, limit: int = 10):
-    """Scan GeckoTerminal's latest pools and return their base-token markets."""
-    safe_limit = max(1, min(int(limit), 30))
+async def scan_latest(chain_id: str | None = None, limit: int = 3):
+    """Fetch a small, bounded batch of recent pools from one GeckoTerminal network.
+
+    The global new_pools endpoint can return a comparatively large response.
+    Defaulting to Ethereum and keeping the result small reduces Worker memory
+    and CPU pressure. Pass a GeckoTerminal network id to scan another chain.
+    """
+    safe_limit = max(1, min(int(limit), 5))
+    network = quote((chain_id or "eth").strip().lower(), safe="_-")
     params = {"include": "base_token,quote_token,dex", "page": 1}
+
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS,
-                                     follow_redirects=True) as client:
-            path = "/networks/new_pools"
-            if chain_id:
-                network = quote(chain_id.strip().lower(), safe="_-")
-                path = f"/networks/{network}/new_pools"
-            payload = await _get(client, path, params)
+        async with httpx.AsyncClient(
+            timeout=TIMEOUT,
+            headers=HEADERS,
+            follow_redirects=False,
+            limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
+        ) as client:
+            payload = await _get(client, f"/networks/{network}/new_pools", params)
 
         included = _included_tokens(payload)
         tokens = []
         seen = set()
-        for resource in payload.get("data") or []:
+        for resource in (payload.get("data") or [])[:20]:
             if not isinstance(resource, dict):
                 continue
             pair = normalize_pool(resource, included)
@@ -191,7 +188,6 @@ async def scan_latest(chain_id: str | None = None, limit: int = 10):
             if not address or key in seen:
                 continue
             seen.add(key)
-            pair["baseToken"]["address"] = address
             tokens.append({
                 "chain": chain,
                 "name": token.get("name"),
@@ -211,17 +207,19 @@ async def scan_latest(chain_id: str | None = None, limit: int = 10):
         return {
             "agent": "HUNTER",
             "source": "GeckoTerminal",
+            "network": network,
             "status": "success" if tokens else "empty",
             "results_count": len(tokens),
             "tokens": tokens,
             "notice": (
-                "Latest indexed liquidity pools; this is not a guarantee "
+                "Small latest-pool sample from one network; not a guarantee "
                 "that a token is new, safe, or legitimate."
             ),
         }
     except httpx.HTTPStatusError as exc:
         return {
             "agent": "HUNTER", "source": "GeckoTerminal", "status": "error",
+            "network": network,
             "http_status": exc.response.status_code,
             "message": "GeckoTerminal rejected the request",
             "tokens": [],
@@ -229,6 +227,7 @@ async def scan_latest(chain_id: str | None = None, limit: int = 10):
     except (httpx.RequestError, ValueError) as exc:
         return {
             "agent": "HUNTER", "source": "GeckoTerminal", "status": "error",
+            "network": network,
             "message": f"GeckoTerminal request failed: {type(exc).__name__}",
             "tokens": [],
         }

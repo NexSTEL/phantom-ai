@@ -100,7 +100,7 @@ async def scan_token(
 @app.get("/api/hunt")
 async def hunt_tokens(
     chain_id: str | None = Query(default=None),
-    limit: int = Query(default=10, ge=1, le=30),
+    limit: int = Query(default=3, ge=1, le=5),
 ):
     result = await scan_latest(chain_id=chain_id, limit=limit)
     return {
