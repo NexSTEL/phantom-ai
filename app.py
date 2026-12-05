@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-VERSION = "0.3.2"
+VERSION = "0.3.5"
 
 
 def _now():
@@ -59,7 +59,10 @@ async def dispatch(path: str, query_string: str = ""):
         try:
             pairs = await get_token_pairs(address, chain_id)
         except Exception as exc:
-            return {"error": f"GeckoTerminal request failed: {type(exc).__name__}"}, 502
+            # Surface the provider's bounded diagnostic instead of hiding it
+            # behind RuntimeError, so future endpoint failures are actionable.
+            detail = str(exc) or type(exc).__name__
+            return {"error": "GeckoTerminal request failed", "detail": detail[:300]}, 502
         if not pairs:
             return {"error": "No GeckoTerminal pools found for this token/network"}, 404
         results = []
