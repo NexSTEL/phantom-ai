@@ -7,12 +7,20 @@ from __future__ import annotations
 
 from typing import Any
 from urllib.parse import quote
+import time
 
 GECKO_API = "https://api.geckoterminal.com/api/v2"
 HEADERS = {
     "Accept": "application/json;version=20230302",
-    "User-Agent": "PHANTOM-AI/0.3.5",
+    "User-Agent": "PHANTOM-AI/0.3.6",
 }
+
+# Best-effort per-isolate cache. Cloudflare may run multiple isolates, so this
+# reduces repeat calls on warm isolates but is not a substitute for Workers KV.
+_TOKEN_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_TOKEN_COOLDOWN: dict[str, float] = {}
+_CACHE_TTL_SECONDS = 300
+_STALE_TTL_SECONDS = 3600
 
 def _number(value: Any) -> float:
     try:
@@ -80,20 +88,27 @@ def normalize_pool(pool: dict, included: dict | None = None,
     }
 
 
-async def _fetch_json(url: str) -> tuple[int, Any]:
+async def _fetch_json(url: str) -> tuple[int, Any, int | None]:
     from workers import fetch
     response = await fetch(url, headers=HEADERS)
     status = int(getattr(response, "status", 0) or 0)
+    retry_after = None
+    try:
+        raw_retry = response.headers.get("Retry-After")
+        if raw_retry:
+            retry_after = max(1, min(int(raw_retry), 3600))
+    except (AttributeError, TypeError, ValueError):
+        pass
     if status < 200 or status >= 300:
-        return status, None
+        return status, None, retry_after
     payload = await response.json()
-    return status, payload
+    return status, payload, retry_after
 
 
 async def _scan_gecko(network: str, limit: int) -> dict:
     url = (f"{GECKO_API}/networks/{quote(network, safe='_-')}/new_pools"
            "?include=base_token%2Cquote_token%2Cdex&page=1")
-    status, payload = await _fetch_json(url)
+    status, payload, _retry_after = await _fetch_json(url)
     if status == 429:
         raise RuntimeError("GeckoTerminal HTTP 429")
     if status < 200 or status >= 300:
@@ -155,50 +170,74 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
         raise ValueError("Invalid token address")
 
     address = token_address.strip()
+    cache_key = f"{(chain_id or '*').strip().lower()}:{address.lower()}"
+    now = time.monotonic()
+    cached = _TOKEN_CACHE.get(cache_key)
+    if cached and now - cached[0] <= _CACHE_TTL_SECONDS:
+        return cached[1]
+
+    stale_pairs = None
+    if cached and now - cached[0] <= _STALE_TTL_SECONDS:
+        stale_pairs = cached[1]
+
+    cooldown_until = _TOKEN_COOLDOWN.get(cache_key, 0.0)
+    if now < cooldown_until:
+        if stale_pairs is not None:
+            return stale_pairs
+        wait = max(1, int(cooldown_until - now))
+        raise RuntimeError(f"GeckoTerminal rate-limit cooldown; retry in about {wait}s")
+
     include = "include=base_token%2Cquote_token%2Cdex"
     errors = []
 
-    # First try the direct token-pools endpoint when a network was supplied.
-    # A 429 is returned immediately: retrying another route would compound it.
+    async def request_and_parse(url: str, route_name: str):
+        status, payload, retry_after = await _fetch_json(url)
+        if status == 429:
+            cooldown = retry_after or 60
+            _TOKEN_COOLDOWN[cache_key] = time.monotonic() + cooldown
+            if stale_pairs is not None:
+                return stale_pairs
+            raise RuntimeError(f"GeckoTerminal HTTP 429; cooldown {cooldown}s")
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"GeckoTerminal {route_name} HTTP {status}")
+        pairs = await _parse_gecko_pairs(payload, address)
+        if pairs:
+            _TOKEN_CACHE[cache_key] = (time.monotonic(), pairs)
+            _TOKEN_COOLDOWN.pop(cache_key, None)
+            return pairs
+        return None
+
     if chain_id:
         network = quote(chain_id.strip().lower(), safe="_-")
         encoded_address = quote(address, safe="xX")
         direct_url = f"{GECKO_API}/networks/{network}/tokens/{encoded_address}/pools?{include}"
         try:
-            status, payload = await _fetch_json(direct_url)
-            if status == 429:
-                raise RuntimeError("GeckoTerminal HTTP 429; request not retried")
-            if status < 200 or status >= 300:
-                raise RuntimeError(f"GeckoTerminal token-pools HTTP {status}")
-            pairs = await _parse_gecko_pairs(payload, address)
-            if pairs:
+            pairs = await request_and_parse(direct_url, "token-pools")
+            if pairs is not None:
                 return pairs
             errors.append("network token-pools route returned no matching pool")
         except Exception as exc:
             message = str(exc) or type(exc).__name__
-            if "429" in message:
+            if "429" in message or "cooldown" in message:
                 raise RuntimeError(message) from exc
             errors.append(message[:160])
 
-    # GeckoTerminal-only alternate route. This also handles networks whose
-    # token-pools route is unavailable while pool search can still find the pair.
+    # Only use the alternate GeckoTerminal route for non-429 failures or a
+    # successful empty response. Never send a second request after HTTP 429.
     search_url = f"{GECKO_API}/search/pools?query={quote(address, safe='')}&{include}"
     try:
-        status, payload = await _fetch_json(search_url)
-        if status == 429:
-            raise RuntimeError("GeckoTerminal HTTP 429; request not retried")
-        if status < 200 or status >= 300:
-            raise RuntimeError(f"GeckoTerminal pool-search HTTP {status}")
-        pairs = await _parse_gecko_pairs(payload, address)
-        if pairs:
+        pairs = await request_and_parse(search_url, "pool-search")
+        if pairs is not None:
             return pairs
         errors.append("pool-search route returned no matching pool")
     except Exception as exc:
         message = str(exc) or type(exc).__name__
-        if "429" in message:
+        if "429" in message or "cooldown" in message:
             raise RuntimeError(message) from exc
         errors.append(message[:160])
 
+    if stale_pairs is not None:
+        return stale_pairs
     if errors:
         raise RuntimeError("GeckoTerminal lookup failed: " + " | ".join(errors))
     return []

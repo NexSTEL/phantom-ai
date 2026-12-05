@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 
 
 def _now():
@@ -62,6 +62,9 @@ async def dispatch(path: str, query_string: str = ""):
             # Surface the provider's bounded diagnostic instead of hiding it
             # behind RuntimeError, so future endpoint failures are actionable.
             detail = str(exc) or type(exc).__name__
+            if "429" in detail or "rate-limit cooldown" in detail:
+                return {"error": "GeckoTerminal rate limited", "detail": detail[:300],
+                        "source": "GeckoTerminal", "retry_later": True}, 429
             return {"error": "GeckoTerminal request failed", "detail": detail[:300]}, 502
         if not pairs:
             return {"error": "No GeckoTerminal pools found for this token/network"}, 404
