@@ -732,7 +732,7 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         "real_sol_reserves": _num(_first(row, "real_sol_reserves")),
         "age_hours": age_h,
         "graduated": is_pump_graduated,
-        "complete": is_pump_graduated,
+        "complete": False,
         "image_uri": _first(row, "image_uri", "image"),
         "market_score": market_score,
         "market_evidence": market_evidence,
@@ -802,7 +802,7 @@ async def _fetch_dexscreener_solana_boosts() -> tuple[list[dict], dict]:
                 "website": (item.get("links") or [None])[0]
                 if isinstance(item.get("links"), list)
                 else None,
-                "complete": is_pump_graduated,  # boosts are typically tradeable / post-launch
+                "complete": True,  # boosts are typically tradeable / post-launch
                 "launchpad": "unknown",
                 "image_uri": item.get("icon") or item.get("header"),
                 "_boost": True,
@@ -888,7 +888,7 @@ async def _fetch_geckoterminal_new_pools() -> tuple[list[dict], dict]:
                 "pool_address": attrs.get("address"),
                 "name": name,
                 "chain_id": "solana",
-                "complete": is_pump_graduated,
+                "complete": False,
                 "liquidity_usd": _num(attrs.get("reserve_in_usd")),
                 "volume_24h_usd": _num(
                     (attrs.get("volume_usd") or {}).get("h24")
@@ -1050,7 +1050,7 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
             "buys_24h": c.get("buys_24h"),
             "sells_24h": c.get("sells_24h"),
             "swaps_24h": c.get("swaps_24h"),
-            "complete": is_pump_graduated,
+            "complete": False,
         }
         ms, me, mm = _market_score(synthetic, graduated=True)
         c["market_score"] = ms
