@@ -1,4 +1,4 @@
-"""GeckoTerminal-only market-data adapter for PHANTOM AI.
+"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.8.
 Token lookup tries the network-specific GeckoTerminal route first, then its
 GeckoTerminal pool-search route when the first route fails or returns no match.
 HTTP 429 is not retried, to avoid worsening provider rate limits.
@@ -12,7 +12,7 @@ import time
 GECKO_API = "https://api.geckoterminal.com/api/v2"
 HEADERS = {
     "Accept": "application/json;version=20230302",
-    "User-Agent": "PHANTOM-AI/0.3.6",
+    "User-Agent": "PHANTOM-AI/0.3.8",
 }
 
 # Best-effort per-isolate cache. Cloudflare may run multiple isolates, so this
@@ -21,6 +21,12 @@ _TOKEN_CACHE: dict[str, tuple[float, list[dict]]] = {}
 _TOKEN_COOLDOWN: dict[str, float] = {}
 _CACHE_TTL_SECONDS = 300
 _STALE_TTL_SECONDS = 3600
+# Last successful HUNTER scan is reused to avoid repeatedly hitting the
+# public GeckoTerminal endpoint. This cache is per warm Cloudflare isolate.
+_SCAN_CACHE: dict[str, tuple[float, dict]] = {}
+_SCAN_COOLDOWN: dict[str, float] = {}
+_SCAN_CACHE_TTL_SECONDS = 60
+_SCAN_STALE_TTL_SECONDS = 1800
 
 def _number(value: Any) -> float:
     try:
@@ -123,7 +129,17 @@ async def _scan_gecko(network: str, limit: int) -> dict:
             continue
         pair = normalize_pool(resource, included)
         token = pair.get("baseToken") or {}
+        quote_token = pair.get("quoteToken") or {}
         address = token.get("address")
+        # Warm the same per-token cache used by /api/token from the successful
+        # HUNTER scan. This prevents an immediate second provider request for
+        # a token that HUNTER has just discovered.
+        if address:
+            _TOKEN_CACHE[f"{network}:{address.lower()}"] = (time.monotonic(), [pair])
+        quote_address = quote_token.get("address")
+        if quote_address:
+            quote_pair = normalize_pool(resource, included, quote_address)
+            _TOKEN_CACHE[f"{network}:{quote_address.lower()}"] = (time.monotonic(), [quote_pair])
         key = (pair.get("chainId"), (address or "").lower())
         if not address or key in seen:
             continue
@@ -246,10 +262,66 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
 async def scan_latest(chain_id: str | None = None, limit: int = 3):
     safe_limit = max(1, min(int(limit), 3))
     network = (chain_id or "eth").strip().lower()
+    now = time.monotonic()
+    cached = _SCAN_CACHE.get(network)
+    if cached and now - cached[0] <= _SCAN_CACHE_TTL_SECONDS:
+        data = dict(cached[1])
+        data["cache"] = "fresh"
+        data["status"] = "success" if data.get("tokens") else data.get("status", "empty")
+        return {**data, "tokens": (data.get("tokens") or [])[:safe_limit],
+                "results_count": len((data.get("tokens") or [])[:safe_limit])}
+
+    stale_data = None
+    if cached and now - cached[0] <= _SCAN_STALE_TTL_SECONDS:
+        stale_data = cached[1]
+
+    cooldown_until = _SCAN_COOLDOWN.get(network, 0.0)
+    if now < cooldown_until:
+        if stale_data is not None:
+            data = dict(stale_data)
+            data["cache"] = "stale"
+            data["provider_status"] = "rate_limited"
+            data["tokens"] = (data.get("tokens") or [])[:safe_limit]
+            data["results_count"] = len(data["tokens"])
+            return data
+        wait = max(1, int(cooldown_until - now))
+        return {"agent": "HUNTER", "source": "GeckoTerminal", "network": network,
+                "status": "rate_limited", "message": f"GeckoTerminal cooldown; retry in about {wait}s",
+                "retry_later": True, "tokens": [], "results_count": 0}
+
     try:
-        return await _scan_gecko(network, safe_limit)
+        result = await _scan_gecko(network, safe_limit)
+        if result.get("status") == "success":
+            _SCAN_CACHE[network] = (time.monotonic(), result)
+            _SCAN_COOLDOWN.pop(network, None)
+            result = dict(result)
+            result["cache"] = "live"
+        return result
     except Exception as gecko_error:
+        message = str(gecko_error) or type(gecko_error).__name__
+        if "429" in message:
+            _SCAN_COOLDOWN[network] = time.monotonic() + 60
+            if stale_data is not None:
+                data = dict(stale_data)
+                data["cache"] = "stale"
+                data["provider_status"] = "rate_limited"
+                data["tokens"] = (data.get("tokens") or [])[:safe_limit]
+                data["results_count"] = len(data["tokens"])
+                return data
+            return {
+                "agent": "HUNTER", "source": "GeckoTerminal", "network": network,
+                "status": "rate_limited", "message": "GeckoTerminal HTTP 429; no fresh scan available yet",
+                "retry_later": True, "tokens": [], "results_count": 0,
+            }
+        if stale_data is not None:
+            data = dict(stale_data)
+            data["cache"] = "stale"
+            data["provider_status"] = "error"
+            data["tokens"] = (data.get("tokens") or [])[:safe_limit]
+            data["results_count"] = len(data["tokens"])
+            return data
         return {
             "agent": "HUNTER", "source": "GeckoTerminal", "network": network,
-            "status": "error", "message": str(gecko_error)[:180], "tokens": [],
+            "status": "error", "message": message[:180], "tokens": [],
+            "results_count": 0,
         }
