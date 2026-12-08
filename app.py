@@ -1,161 +1,456 @@
-"""PHANTOM AI 0.4.9 VIP — network-native token discovery."""
+"""PHANTOM AI — API router + dashboard for Cloudflare Python Workers."""
 from datetime import datetime, timezone
 from urllib.parse import parse_qs
-from hunter import get_token_pairs, scan_latest, kv_diagnostics
-from sentinel import assess_pair
-from overmind import analyze_pair
 
-VERSION = "0.4.19 PUMP.FUN NARRATIVE PROJECT HUNTER"
-ALLOWED = {"eth":"ethereum","ethereum":"ethereum","bsc":"bsc","bnb":"bsc","sol":"solana","solana":"solana"}
+from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference_profile, REFERENCE_TOKEN_MINT
+from sentinel import assess, assess_pair
+from overmind import analyze, analyze_pair
 
-HTML = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#080d18"><title>PHANTOM AI — DEX Intelligence</title>
-<style>
-:root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--line:#273650;--muted:#91a1bb;--text:#edf3ff;--cyan:#5be1ef;--green:#4ade80;--amber:#fbbf24;--red:#fb7185}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0%,#1b3153 0,transparent 42%),var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-.wrap{max-width:1220px;margin:auto;padding:22px}.top{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
-.brandline{display:flex;align-items:center;gap:12px}.logo{width:48px;height:48px;flex:none}.brand{font-size:25px;font-weight:900;letter-spacing:2px}.brand span{color:var(--cyan)}.sub{color:var(--muted);font-size:13px;margin-top:3px}
-.pill{border:1px solid var(--line);border-radius:999px;padding:8px 12px;color:var(--muted);font-size:12px}
-button,select{background:#17243a;border:1px solid #344763;color:var(--text);padding:11px 14px;border-radius:10px;font-weight:650}
-button{cursor:pointer}button.primary{background:linear-gradient(90deg,#087e9a,#176c9c);border:0}button:disabled{opacity:.5;cursor:wait}
-.lang{display:flex;gap:6px}.lang button{padding:7px 10px}.lang .active{border-color:var(--cyan);color:var(--cyan)}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0}.card,.panel{background:linear-gradient(145deg,#131e32,#0e1727);border:1px solid var(--line);border-radius:16px;padding:17px}
-.metric{font-size:27px;font-weight:800;margin-top:7px}.label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
-.agents{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 20px}.agent{border:1px solid var(--line);background:#101a2b;border-radius:13px;padding:15px}.agent b{display:block;margin-bottom:6px}.agent small{color:var(--muted);line-height:1.45}
-.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:15px 0}.status{color:var(--muted);font-size:13px}
-.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:850px}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);font-size:13px}th{color:var(--muted);font-weight:600}
-.tag{display:inline-block;padding:4px 8px;border-radius:99px;background:#1e3048;font-size:11px}.LOW,.INTERESTING,.BREAKOUT,.EARLY\ GEM{color:var(--green)}.MEDIUM,.WATCH{color:var(--amber)}.HIGH,.AVOID{color:var(--red)}
-.token{display:flex;align-items:center;gap:9px;min-width:160px}.tokenlogo{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#164c68,#26345c);border:1px solid #42627e;color:#b8f5ff;font-size:11px;font-weight:800;flex:none}
-details{border:1px solid var(--line);background:#0e1727;border-radius:14px;padding:15px 17px;margin:12px 0}summary{cursor:pointer;font-weight:750}details p,details li{color:var(--muted);line-height:1.6}details h3{font-size:14px;margin-bottom:4px;color:var(--text)}.chainchips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.chainchip{border:1px solid #31516b;background:#12243a;color:#c9f8ff;padding:7px 11px;border-radius:999px;font-size:12px}
-.note{color:var(--muted);font-size:12px;line-height:1.55;margin-top:18px}.error{color:var(--red)}a{color:var(--cyan)}
-@media(max-width:760px){.wrap{padding:14px}.grid{grid-template-columns:repeat(2,1fr)}.agents{grid-template-columns:1fr}.brand{font-size:21px}.logo{width:42px;height:42px}}
-</style></head><body><main class="wrap">
-<header class="top"><div class="brandline">
-<svg class="logo" viewBox="0 0 64 64" role="img" aria-label="PHANTOM AI logo"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#65f0ee"/><stop offset="1" stop-color="#4779ff"/></linearGradient></defs><path d="M32 3 57 17v30L32 61 7 47V17Z" fill="#10223a" stroke="url(#g)" stroke-width="2.5"/><path d="m18 43 8-24h8l-8 24zm13 0 8-24h8l-8 24z" fill="url(#g)"/><path d="M22 32h20" stroke="#d7fbff" stroke-width="2.5" stroke-linecap="round"/></svg>
-<div><div class="brand">PHANTOM <span>AI</span></div><div class="sub" data-i18n="tagline">DEX market intelligence · HUNTER / SENTINEL / OVERMIND</div></div></div>
-<div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><div class="lang"><button id="en" class="active">EN</button><button id="pl">PL</button></div><div class="pill" id="health">Connecting…</div></div></header>
-<section class="grid">
-<div class="card"><div class="label" data-i18n="found">Tokens found</div><div class="metric" id="mTokens">—</div></div>
-<div class="card"><div class="label" data-i18n="analyzed">Analyzed</div><div class="metric" id="mAnalyzed">—</div></div>
-<div class="card"><div class="label" data-i18n="highrisk">High risk</div><div class="metric" id="mHigh">—</div></div>
-<div class="card"><div class="label" data-i18n="datasource">Data source</div><div class="metric" style="font-size:20px">Pump.fun</div></div>
-</section>
-<section class="agents">
-<div class="agent"><b>⌕ HUNTER</b><small data-i18n="hunterdesc">Ranks migrated Pump.fun coins using market momentum, project footprint and narrative signals.</small></div>
-<div class="agent"><b>◈ SENTINEL</b><small data-i18n="sentineldesc">Screens liquidity, 24-hour volume and price volatility.</small></div>
-<div class="agent"><b>✧ OVERMIND</b><small data-i18n="overminddesc">Combines market signals into a transparent heuristic verdict.</small></div>
-</section>
-<section class="panel">
-<div class="top"><div><b data-i18n="scanner">Market scanner</b><div class="sub" data-i18n="scannersub">Scan migrated Pump.fun coins and rank the strongest opportunities.</div></div>
-<div class="controls"><span class="pill" aria-label="Fixed scan size">20 top tokens · PumpSwap only</span>
-<button class="primary" id="run" data-i18n="run">RUN SCAN</button></div></div>
-<div class="status" id="status" data-i18n="ready">Ready. Run a global scan across all supported networks.</div>
-</section>
-<section class="panel" style="margin-top:14px"><div class="top"><b data-i18n="results">Analysis results</b><span class="pill" id="stamp" data-i18n="noscan">No scan yet</span></div>
-<div class="tablewrap"><table><thead><tr><th data-i18n="token">Rank / token</th><th>Network</th><th data-i18n="price">Price USD</th><th data-i18n="liquidity">Liquidity</th><th data-i18n="volume">24h volume</th><th data-i18n="change">24h change</th><th>HUNTER</th><th>PROJECT</th><th>OUTLOOK</th><th>SENTINEL</th><th>OVERMIND</th><th>DEX</th></tr></thead><tbody id="rows"><tr><td colspan="12" class="status" data-i18n="empty">No data yet. Run a scan.</td></tr></tbody></table></div></section>
-<section style="margin-top:18px"><h2 style="font-size:19px" data-i18n="guide">PHANTOM AI — user guide</h2>
-<details open><summary data-i18n="what">What is PHANTOM AI?</summary><p data-i18n="whatp">PHANTOM AI is a DEX market-screening dashboard. It collects public pool data from Pump.fun and runs three focused analysis stages. It helps organize market signals; it does not predict prices or guarantee a token is safe.</p></details>
-<details><summary data-i18n="how">How does the analysis work?</summary>
-<h3>1. HUNTER</h3><p data-i18n="howhunter">Fetches one bounded list of completed Pump.fun coins migrated to PumpSwap. Stablecoins are excluded; candidates are scored using available market cap, volume, trade count and token age.</p>
-<h3>2. SENTINEL</h3><p data-i18n="howsentinel">Calculates a heuristic risk score from reported liquidity, 24-hour volume, 24-hour price movement and volume relative to liquidity. It labels the result LOW, MEDIUM or HIGH and lists triggered warnings.</p>
-<h3>3. OVERMIND</h3><p data-i18n="howovermind">Combines liquidity, volume and price-movement thresholds into INTERESTING, WATCH or AVOID, plus a confidence label. This is a rule-based market screen, not an AI smart-contract audit.</p></details>
-<details><summary data-i18n="read">How to use the scanner</summary><ol><li data-i18n="step1">The scan covers only Pump.fun tokens that completed the bonding curve and migrated to PumpSwap.</li><li data-i18n="step2">The scanner selects the best migrated Pump.fun coins in one Solana ranking.</li><li data-i18n="step3">Press RUN SCAN and wait for the results.</li><li data-i18n="step4">Review liquidity, volume, price change, SENTINEL risk and OVERMIND verdict. Open the DEX link for pool details.</li></ol></details>
-<details><summary data-i18n="meaning">What do the labels mean?</summary><p><b>LOW / MEDIUM / HIGH</b> — <span data-i18n="riskmeaning">SENTINEL's heuristic risk bands; higher means more warning signals from the available market data.</span></p><p><b>INTERESTING / WATCH / AVOID</b> — <span data-i18n="verdictmeaning">OVERMIND's rule-based screening labels, not buy/sell signals.</span></p><p><b>Confidence</b> — <span data-i18n="confmeaning">A rough indicator based on available liquidity and volume, not statistical model confidence. No score predicts or guarantees a 10x or 100x return.</span></p></details>
-<div class="chainchips"><span class="chainchip">Ethereum</span><span class="chainchip">BNB Chain</span><span class="chainchip">Solana</span></div>
-</section>
-<p class="note" data-i18n="disclaimer">Important: PHANTOM AI performs heuristic market screening only. It does not audit smart contracts, detect every scam or rug pull, guarantee safety, or provide investment advice. Market data can be delayed, incomplete or unavailable. Token badges are generated from token symbols when the provider does not supply a verified logo image.</p>
-</main>
-<script>
-const T={
-en:{tagline:"DEX market intelligence · HUNTER / SENTINEL / OVERMIND",found:"Tokens found",analyzed:"Analyzed",highrisk:"High risk",datasource:"Data source",hunterdesc:"Ranks migrated Pump.fun coins using market momentum, project footprint and narrative signals.",sentineldesc:"Screens liquidity, 24-hour volume and price volatility.",overminddesc:"Combines market signals into a transparent heuristic verdict.",scanner:"Market scanner",scannersub:"Scan migrated Pump.fun coins and rank the strongest opportunities.",run:"RUN SCAN",ready:"Ready. Run a global scan across all supported networks.",results:"Analysis results",noscan:"No scan yet",token:"Rank / token",price:"Price USD",liquidity:"Liquidity",volume:"24h volume",change:"24h change",empty:"No data yet. Run a scan.",guide:"PHANTOM AI — user guide",what:"What is PHANTOM AI?",whatp:"PHANTOM AI is a DEX market-screening dashboard. It collects public pool data from Pump.fun and runs three focused analysis stages. It helps organize market signals; it does not predict prices or guarantee a token is safe.",how:"How does the analysis work?",howhunter:"Fetches two bounded Pump.fun board lists, keeps only completed coins migrated to PumpSwap, removes duplicates and ranks them using available market cap, turnover, trade activity, buy/sell balance, price momentum and token age; when available, it adds project metadata (30%) and narrative cues (15%) to market score (55%).",howsentinel:"Calculates a heuristic risk score from reported liquidity, 24-hour volume, 24-hour price movement and volume relative to liquidity. It labels the result LOW, MEDIUM or HIGH and lists triggered warnings.",howovermind:"Combines liquidity, volume and price-movement thresholds into INTERESTING, WATCH or AVOID, plus a confidence label. This is a rule-based market screen, not an AI smart-contract audit.",read:"How to use the scanner",step1:"The scan covers only Pump.fun tokens that completed the bonding curve and migrated to PumpSwap.",step2:"The scanner selects the best migrated Pump.fun coins in one Solana ranking.",step3:"Press RUN SCAN and wait for the results.",step4:"Review liquidity, volume, price change, SENTINEL risk and OVERMIND verdict. Open the DEX link for pool details.",meaning:"What do the labels mean?",riskmeaning:"SENTINEL's heuristic risk bands; higher means more warning signals from the available market data.",verdictmeaning:"OVERMIND's rule-based screening labels, not buy/sell signals.",confmeaning:"A rough indicator based on available liquidity and volume, not statistical model confidence. No score predicts or guarantees a 10x or 100x return.",disclaimer:"Important: PHANTOM AI performs heuristic market screening only. It does not audit smart contracts, detect every scam or rug pull, guarantee safety, or provide investment advice. Market data can be delayed, incomplete or unavailable. Token badges are generated from token symbols when the provider does not supply a verified logo image.",connecting:"Connecting…",online:"ONLINE",offline:"OFFLINE",scanning:"HUNTER is collecting pools; SENTINEL and OVERMIND are analyzing tokens…",done:"Scan complete",failed:"Scan failed: ",analyzedCount:" analyzed",failedCount:" failed",noResults:"No tokens were analyzed for this network.",open:"Open",error:"Provider error"},
-pl:{tagline:"Analityka rynku DEX · HUNTER / SENTINEL / OVERMIND",found:"Znalezione tokeny",analyzed:"Przeanalizowane",highrisk:"Wysokie ryzyko",datasource:"Źródło danych",hunterdesc:"Wybiera 30 najlepszych monet z Ethereum, BNB Chain i Solany w jednym rankingu.",sentineldesc:"Ocenia płynność, wolumen z 24 godzin i zmienność ceny.",overminddesc:"Łączy sygnały rynkowe w przejrzysty werdykt heurystyczny.",scanner:"Skaner rynku",scannersub:"Skanuj Ethereum, BNB Chain i Solanę jednocześnie.",run:"URUCHOM SKAN",ready:"Gotowy. Uruchom wspólny skan wszystkich obsługiwanych sieci.",results:"Wyniki analizy",noscan:"Brak skanu",token:"Ranking / token",price:"Cena USD",liquidity:"Płynność",volume:"Wolumen 24h",change:"Zmiana 24h",empty:"Brak danych. Uruchom skan.",guide:"PHANTOM AI — instrukcja obsługi",what:"Czym jest PHANTOM AI?",whatp:"PHANTOM AI to panel przesiewowej analizy rynku DEX. Pobiera publiczne dane o pulach z Pump.fun i wykonuje trzy etapy analizy. Porządkuje sygnały rynkowe; nie przewiduje cen ani nie gwarantuje bezpieczeństwa tokena.",how:"Jak działa analiza?",howhunter:"Ocenia tokeny po migracji na PumpSwap: 60% wyniku to sygnały rynkowe, a 40% to dostępne informacje o projekcie (opis i linki do strony/społeczności). Brak danych projektu jest oznaczany jako UNKNOWN, nie jest wymyślany.",howsentinel:"Oblicza heurystyczny wynik ryzyka na podstawie zgłoszonej płynności, wolumenu 24h, zmiany ceny 24h oraz relacji wolumenu do płynności. Nadaje poziom LOW, MEDIUM lub HIGH i pokazuje ostrzeżenia.",howovermind:"Łączy progi płynności, wolumenu i zmiany ceny w werdykt INTERESTING, WATCH lub AVOID oraz poziom pewności. To analiza oparta na regułach, a nie audyt smart kontraktu przez AI.",read:"Jak używać skanera",step1:"Skan obejmuje jednocześnie Ethereum, BNB Chain i Solanę.",step2:"Skaner wybiera 30 najlepszych monet ze wszystkich obsługiwanych sieci w jednym rankingu.",step3:"Kliknij URUCHOM SKAN i poczekaj na wyniki.",step4:"Sprawdź płynność, wolumen, zmianę ceny, ryzyko SENTINELA i werdykt OVERMINDA. Link DEX otwiera szczegóły puli.",meaning:"Co oznaczają etykiety?",riskmeaning:"Heurystyczne poziomy ryzyka SENTINELA; wyższy poziom oznacza więcej sygnałów ostrzegawczych w dostępnych danych.",verdictmeaning:"Werdykty przesiewowe OVERMINDA oparte na regułach, a nie sygnały kupna lub sprzedaży.",confmeaning:"Przybliżony wskaźnik oparty na dostępnej płynności i wolumenie, a nie statystyczna pewność modelu. Żaden wynik nie przewiduje ani nie gwarantuje wzrostu 10x czy 100x.",disclaimer:"Ważne: PHANTOM AI wykonuje wyłącznie heurystyczną analizę rynku. Nie audytuje smart kontraktów, nie wykrywa wszystkich oszustw ani rug pulli, nie gwarantuje bezpieczeństwa i nie stanowi porady inwestycyjnej. Dane mogą być opóźnione, niepełne lub niedostępne. Jeśli dostawca nie udostępnia zweryfikowanego logo, identyfikator tokena jest tworzony z jego symbolu.",connecting:"Łączenie…",online:"ONLINE",offline:"OFFLINE",scanning:"HUNTER pobiera pule; SENTINEL i OVERMIND analizują tokeny…",done:"Skan zakończony",failed:"Błąd skanowania: ",analyzedCount:" przeanalizowanych",failedCount:" błędów",noResults:"Nie przeanalizowano tokenów dla tej sieci.",open:"Otwórz",error:"Błąd dostawcy"}
-};
-let lang="en";const $=id=>document.getElementById(id);
-function setLang(l){lang=l;document.documentElement.lang=l;document.querySelectorAll("[data-i18n]").forEach(el=>{let k=el.dataset.i18n;if(T[l][k])el.textContent=T[l][k]});$("en").classList.toggle("active",l==="en");$("pl").classList.toggle("active",l==="pl")}
-$("en").onclick=()=>setLang("en");$("pl").onclick=()=>setLang("pl");
-const fmt=v=>{if(v===null||v===undefined||v==="")return "—";let n=Number(v);return Number.isFinite(n)?new Intl.NumberFormat("en-US",{maximumFractionDigits:n<1?8:2}).format(n):"—"};
-const usd=v=>{let n=Number(v);return Number.isFinite(n)?"$"+fmt(n):"—"};
-async function get(path){let r=await fetch(path,{cache:"no-store"});let j=await r.json();if(!r.ok)throw Error(j.detail||j.message||j.error||("HTTP "+r.status));return j}
-async function boot(){try{let h=await get("/health");$("health").textContent="● "+T[lang].online+" · v"+h.version;$("health").style.color="#4ade80"}catch(e){$("health").textContent="● "+T[lang].offline;$("health").classList.add("error")}}
-function render(data){let list=data.results||[];$("mTokens").textContent=data.hunter?.results_count??"—";$("mAnalyzed").textContent=data.analysis?.analyzed_count??list.filter(x=>!x.market?.is_native_reference).length;$("mHigh").textContent=data.analysis?.sentinel_risk_counts?.HIGH??0;
-$("rows").innerHTML=list.map((x,i)=>{let m=x.market||{},s=x.sentinel||{},o=x.overmind||{};let symbol=m.symbol||m.token||((m.token_address||"").slice(0,8)+"…");let link=m.url?`<a href="${m.url}" target="_blank" rel="noopener">${T[lang].open}</a>`:"—";let network=(m.chain||"").toUpperCase()+(m.stage?` · ${m.stage}`:"");return `<tr><td><div class="token"><span class="tokenlogo">${String(i+1).padStart(2,"0")}</span><span><b>${symbol} / USD</b><br><span class="sub">${m.token||symbol} · ${m.token_address||""}</span></span></div></td><td><span class="tag">${network}</span></td><td>${usd(m.price_usd)}</td><td>${usd(m.liquidity_usd)}</td><td>${usd(m.volume_24h_usd)}</td><td>${fmt(Number(m.price_change_24h||0))}%</td><td><span class="tag ${String(m.hunter_category||"").replace(/ /g,"-")}">${m.hunter_category||"—"} · ${m.hunter_score??"—"}</span></td><td><span class="tag ${m.project_data_available?"BREAKOUT":"WATCH"}">${m.project_score==null?"UNKNOWN":m.project_score+"/100"}</span><br><span class="sub">${m.project_data_available?("Narrative "+(m.narrative_score==null?"unknown":m.narrative_score+"/100")+" · "+(m.project_evidence||[]).slice(0,2).join(", ")):"No project metadata"}</span></td><td><span class="tag">${m.horizon||"—"}</span><br><span class="sub">1–2d ${m.horizon_scores?.fast_1_2d??"—"} · 3–7d ${m.horizon_scores?.growth_3_7d??"—"} · LT ${m.horizon_scores?.longer_term??"—"}</span></td><td><span class="tag ${s.risk_level||""}">${s.risk_level||"—"} · ${s.risk_score??"—"}</span></td><td><span class="tag ${o.verdict||""}">${o.verdict||"—"}</span></td><td>${link}</td></tr>`}).join("")||`<tr><td colspan="10">${T[lang].noResults}</td></tr>`;
-$("stamp").textContent=new Date(data.timestamp||Date.now()).toLocaleString();let f=data.failures?.length||0;$("status").textContent=`${T[lang].done}: ${list.length}${T[lang].analyzedCount}, ${f}${T[lang].failedCount}.`}
-$("run").addEventListener("click",async()=>{let b=$("run");b.disabled=true;$("status").textContent=T[lang].scanning;$("rows").innerHTML='<tr><td colspan="12">…</td></tr>';try{let data=await get(`/api/analyze?limit=20`);render(data)}catch(e){$("status").textContent=T[lang].failed+e.message;$("status").className="status error";$("rows").innerHTML=`<tr><td colspan="10">${T[lang].error}: ${e.message}</td></tr>`}finally{b.disabled=false}});
-setLang("en");boot();
-</script></body></html>"""
+VERSION = "1.0.0 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+ALLOWED = {
+    "eth": "ethereum",
+    "ethereum": "ethereum",
+    "bsc": "bsc",
+    "bnb": "bsc",
+    "sol": "solana",
+    "solana": "solana",
+}
+
 
 def _now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-def _analyze_pair(pair):
-    bt=pair.get("baseToken") or {}
-    market={"chain":pair.get("chainId"),"dex":pair.get("dexId"),"pair_address":pair.get("pairAddress"),
-      "token":bt.get("name"),"symbol":bt.get("symbol"),"token_address":bt.get("address"),
-      "has_image":bt.get("has_image"),"quote_token":(pair.get("quoteToken") or {}).get("symbol"),
-      "price_usd":pair.get("priceUsd"),"liquidity_usd":(pair.get("liquidity") or {}).get("usd"),
-      "volume_24h_usd":(pair.get("volume") or {}).get("h24"),
-      "price_change_24h":(pair.get("priceChange") or {}).get("h24"),
-      "url":pair.get("url"),"source":"Pump.fun"}
-    return {"market":market,"sentinel":assess_pair(pair),"overmind":analyze_pair(pair)}
 
-async def dispatch(path, query_string=""):
-    params=parse_qs(query_string)
-    if path in ("/","/dashboard","/app"):
-        return HTML,200,"text/html; charset=utf-8"
-    if path=="/health":
-        return {"status":"healthy","version":VERSION,"timestamp":_now()},200,"application/json; charset=utf-8"
-    if path=="/api/agents":
-        return {"system":"PHANTOM AI","version":VERSION,"source":"Pump.fun",
-                "agents":["HUNTER","SENTINEL","OVERMIND"],"supported_networks":["solana"],"stages":["graduated_pumpswap"]},200,"application/json; charset=utf-8"
-    if path=="/api/cache/status":
-        return {"version":VERSION,"cache":await kv_diagnostics()},200,"application/json; charset=utf-8"
-    if path in ("/api/hunt","/api/analyze"):
-        try: limit=int((params.get("limit") or ["20"])[0])
-        except ValueError:return {"error":"limit must be an integer"},400,"application/json; charset=utf-8"
-        if limit<1 or limit>20:return {"error":"limit must be 20"},400,"application/json; charset=utf-8"
-        scan=await scan_latest(limit=limit)
-        if path=="/api/hunt":
-            return {"system":"PHANTOM AI","agent":"HUNTER","timestamp":_now(),"data":scan},200,"application/json; charset=utf-8"
-        if scan.get("status") != "success":
-            return {"error":scan.get("message") or "Pump.fun returned no token candidates",
-                    "hunter_status":scan.get("status"),"details":scan.get("network_errors",[])},502,"application/json; charset=utf-8"
-        tokens=scan.get("tokens") or []; results=[]; failures=[]
+def _fmt_num(v, digits=0):
+    if v is None:
+        return "—"
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return "—"
+    if digits == 0:
+        if abs(n) >= 1_000_000:
+            return f"${n/1_000_000:.2f}M"
+        if abs(n) >= 1_000:
+            return f"${n/1_000:.1f}k"
+        return f"${n:.0f}"
+    return f"{n:.{digits}f}"
+
+
+HTML = r"""<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#070b14">
+<title>PHANTOM AI — Pump.fun / PumpSwap Intelligence</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#070b14;--panel:#0e1624;--panel2:#121c2e;--line:#243247;
+  --muted:#8b9bb4;--text:#e8eef9;--cyan:#4fd6e8;--green:#3ecf8e;
+  --amber:#f0b429;--red:#f07178;--purple:#a78bfa;
+}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 10% -10%,#1a2d4a 0,transparent 45%),var(--bg);color:var(--text);font:14.5px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding:20px 18px 48px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+.brandline{display:flex;gap:12px;align-items:center}
+.logo{width:46px;height:46px;flex:none}
+.brand{font-size:24px;font-weight:900;letter-spacing:1.5px}
+.brand span{color:var(--cyan)}
+.sub{color:var(--muted);font-size:12.5px;margin-top:2px}
+.pill{border:1px solid var(--line);border-radius:999px;padding:7px 12px;color:var(--muted);font-size:12px;background:#0c1422}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:16px 0}
+.card,.panel{background:linear-gradient(160deg,#121c2e,#0c1420);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.metric{font-size:24px;font-weight:800;margin-top:4px}
+.label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.agents{display:grid;grid-template-columns:repeat(3,1fr);gap:11px;margin:12px 0 18px}
+.agent{border:1px solid var(--line);background:#0d1524;border-radius:12px;padding:13px}
+.agent b{display:block;margin-bottom:4px;color:var(--cyan)}
+.agent small{color:var(--muted);line-height:1.4}
+.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{background:#172338;border:1px solid #2f4563;color:var(--text);padding:10px 14px;border-radius:10px;font-weight:650;font-size:13px}
+button{cursor:pointer}button.primary{background:linear-gradient(90deg,#0a7a92,#1a5f9c);border:0}
+button:disabled{opacity:.55;cursor:wait}
+.status{color:var(--muted);font-size:12.5px}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px;background:#0b1220}
+table{width:100%;border-collapse:collapse;min-width:980px}
+th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--line);font-size:12.5px;vertical-align:top}
+th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#0e1828}
+.tag{display:inline-block;padding:3px 8px;border-radius:99px;background:#1a2a40;font-size:11px;font-weight:650}
+.LOW,.INTERESTING,.BREAKOUT,.EARLY\ GEM,.NEW{color:var(--green)}
+.MEDIUM,.WATCH,.MOMENTUM,.SEEN{color:var(--amber)}
+.HIGH,.AVOID,.LOW\ SIGNAL{color:var(--red)}
+.token{display:flex;align-items:center;gap:8px;min-width:140px}
+.tokenlogo{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#164c68,#26345c);border:1px solid #3d5f7a;color:#b8f5ff;font-size:10px;font-weight:800;flex:none;overflow:hidden}
+.tokenlogo img{width:100%;height:100%;object-fit:cover}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--muted)}
+details.rowdetail{border:0;padding:0;margin:0;background:transparent}
+details.rowdetail summary{cursor:pointer;color:var(--cyan);font-size:12px;list-style:none}
+.detailbox{margin-top:8px;padding:12px;border-radius:10px;background:#0a101c;border:1px solid var(--line);display:grid;gap:10px;grid-template-columns:1fr 1fr}
+.detailbox h4{margin:0 0 4px;font-size:12px;color:var(--cyan);text-transform:uppercase;letter-spacing:.06em}
+.detailbox p,.detailbox li{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+.note{color:var(--muted);font-size:12px;line-height:1.55;margin-top:16px}
+.error{color:var(--red)}
+a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
+.refbox{margin:14px 0;padding:14px 16px;border-radius:14px;border:1px solid #2a3f5c;background:linear-gradient(135deg,#101b2d,#0c1524)}
+.refbox b{color:var(--purple)}
+.horizons{display:flex;gap:8px;flex-wrap:wrap}
+.hz{padding:6px 10px;border-radius:8px;background:#132033;border:1px solid #2a3f58;font-size:11.5px}
+.hz strong{color:var(--text)}
+@media(max-width:900px){
+  .grid{grid-template-columns:repeat(2,1fr)}
+  .agents{grid-template-columns:1fr}
+  .detailbox{grid-template-columns:1fr}
+  .brand{font-size:20px}
+}
+@media(max-width:560px){.grid{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header class="top">
+  <div class="brandline">
+    <svg class="logo" viewBox="0 0 64 64" aria-label="PHANTOM AI">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#65f0ee"/><stop offset="1" stop-color="#4779ff"/></linearGradient></defs>
+      <path d="M32 3 57 17v30L32 61 7 47V17Z" fill="#10223a" stroke="url(#g)" stroke-width="2.5"/>
+      <path d="m18 43 8-24h8l-8 24zm13 0 8-24h8l-8 24z" fill="url(#g)"/>
+      <path d="M22 32h20" stroke="#d7fbff" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <div class="brand">PHANTOM <span>AI</span></div>
+      <div class="sub">Pump.fun → PumpSwap · HUNTER / SENTINEL / OVERMIND · multi-source discovery</div>
+    </div>
+  </div>
+  <div class="pill" id="verpill">v1.0.0</div>
+</header>
+
+<section class="grid">
+  <div class="card"><div class="label">Status</div><div class="metric" id="m-status">—</div></div>
+  <div class="card"><div class="label">Kandydaci</div><div class="metric" id="m-candidates">—</div></div>
+  <div class="card"><div class="label">Nowe (historia)</div><div class="metric" id="m-new">—</div></div>
+  <div class="card"><div class="label">Źródła / req</div><div class="metric" id="m-reqs">—</div></div>
+</section>
+
+<section class="agents">
+  <div class="agent"><b>HUNTER</b><small>Wieloźródłowe odkrywanie tokenów Solana po migracji (Pump.fun boards + DexScreener + historia KV). Ranking bez losowania.</small></div>
+  <div class="agent"><b>SENTINEL</b><small>Niezależna ocena ryzyka rynkowego: płynność, wolumen, flow, koncentracja, anomalie. Nie ocenia narracji.</small></div>
+  <div class="agent"><b>OVERMIND</b><small>Niezależna ocena potencjału projektu i narracji na podstawie metadanych. Nie kasuje ostrzeżeń SENTINEL.</small></div>
+</section>
+
+<div class="refbox" id="refbox">
+  <div class="label">Token referencyjny (tylko porównanie cech)</div>
+  <div style="margin-top:6px"><b id="ref-sym">…</b> <span class="mono" id="ref-mint"></span></div>
+  <div class="sub" id="ref-meta" style="margin-top:6px">Ładowanie profilu referencyjnego…</div>
+</div>
+
+<div class="controls">
+  <button class="primary" id="btn-scan">Skanuj teraz</button>
+  <select id="limit">
+    <option value="8">8 wyników</option>
+    <option value="12" selected>12 wyników</option>
+    <option value="16">16 wyników</option>
+    <option value="20">20 wyników</option>
+  </select>
+  <span class="status" id="status">Gotowy</span>
+</div>
+
+<div class="tablewrap">
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Token</th>
+  <th>HUNTER</th>
+  <th>SENTINEL</th>
+  <th>OVERMIND</th>
+  <th>Horyzonty</th>
+  <th>Rynek</th>
+  <th>Nowość</th>
+  <th>Szczegóły</th>
+</tr>
+</thead>
+<tbody id="tbody">
+<tr><td colspan="9" class="status">Kliknij „Skanuj teraz”, aby pobrać dane na żywo.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p class="note">
+  PHANTOM AI korzysta wyłącznie z publicznych API (Pump.fun frontend boards, DexScreener, opcjonalnie GeckoTerminal).
+  Brakujące pola są oznaczane jako niedostępne — nie są zastępowane zerami w logice oceny.
+  Analiza stron WWW i postów społecznościowych nie jest wykonywana w Workerze (limity czasu / ToS); oceniana jest treść metadanych zwróconych przez źródła.
+  Wyniki to heurystyki, nie prognozy ani rekomendacje inwestycyjne.
+</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const tbody = $("tbody");
+
+function tag(cls, text){ return `<span class="tag ${cls||""}">${text}</span>`; }
+function esc(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function money(v){
+  if(v==null||v==="") return "—";
+  const n=Number(v); if(!isFinite(n)) return "—";
+  if(Math.abs(n)>=1e6) return "$"+(n/1e6).toFixed(2)+"M";
+  if(Math.abs(n)>=1e3) return "$"+(n/1e3).toFixed(1)+"k";
+  return "$"+n.toFixed(0);
+}
+function pct(v){ if(v==null||v==="") return "—"; const n=Number(v); return isFinite(n)? (n>0?"+":"")+n.toFixed(1)+"%":"—"; }
+
+function horizonsHtml(h){
+  if(!h) return "—";
+  const s=h.short_term_1_2d||{}, m=h.mid_term_3_7d||{}, l=h.longer_term_weeks||{};
+  return `<div class="horizons">
+    <div class="hz">S 1–2d <strong>${s.score??"—"}</strong></div>
+    <div class="hz">M 3–7d <strong>${m.score??"—"}</strong></div>
+    <div class="hz">L weeks <strong>${l.score??"—"}</strong></div>
+  </div>`;
+}
+
+function detailHtml(item){
+  const t=item.token||{}, s=item.sentinel||{}, o=item.overmind||{};
+  const ref=t.reference_comparison||{};
+  const missS=(s.missing_fields||[]).join(", ")||"brak";
+  const missO=(o.missing_fields||[]).join(", ")||"brak";
+  const warns=(s.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>Brak ostrzeżeń</li>";
+  const support=(o.supporting_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
+  const risks=(o.risk_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
+  const refNotes=(ref.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("")||"<li>Brak wymiarów do porównania lub profil referencyjny niedostępny</li>";
+  const desc=t.project_description? esc(t.project_description).slice(0,420): "Brak opisu w źródle";
+  return `<div class="detailbox">
+    <div>
+      <h4>SENTINEL (ryzyko)</h4>
+      <p>Score <b>${s.risk_score??"—"}</b> · ${esc(s.risk_level||"")} · pewność ${esc(s.confidence||"")}</p>
+      <ul>${warns}</ul>
+      <p>Braki danych: ${esc(missS)}</p>
+    </div>
+    <div>
+      <h4>OVERMIND (potencjał)</h4>
+      <p>Score <b>${o.potential_score??"—"}</b> · ${esc(o.verdict||"")} · pewność ${esc(o.confidence||"")}</p>
+      <p>Wspierające:</p><ul>${support}</ul>
+      <p>Ryzyka projektowe:</p><ul>${risks}</ul>
+      <p>Braki: ${esc(missO)}</p>
+    </div>
+    <div>
+      <h4>Projekt / narracja</h4>
+      <p>${desc}</p>
+      <p class="mono">${t.website?`<a href="${esc(t.website)}" target="_blank" rel="noopener">web</a> · `:""}${t.twitter?`<a href="${esc(t.twitter)}" target="_blank" rel="noopener">x</a> · `:""}${t.telegram?`<a href="${esc(t.telegram)}" target="_blank" rel="noopener">tg</a>`:""}</p>
+      <p>Źródło: ${esc(t.source||"")} · ${esc(t.source_detail||"")}</p>
+      <p><a href="${esc(t.url_dexscreener||('#')}" target="_blank" rel="noopener">DexScreener</a> · <a href="${esc(t.url_pump||('#')}" target="_blank" rel="noopener">Pump.fun</a></p>
+    </div>
+    <div>
+      <h4>Porównanie z referencją</h4>
+      <p>${ref.available? "Profil referencyjny dostępny": "Profil referencyjny niedostępny"} ${ref.reference_symbol? "("+esc(ref.reference_symbol)+")":""}</p>
+      <ul>${refNotes}</ul>
+      <p class="mono">${esc((ref.disclaimer||"").slice(0,160))}</p>
+    </div>
+  </div>`;
+}
+
+function render(data){
+  $("m-status").textContent = (data.hunter&&data.hunter.status)|| data.status || "—";
+  $("m-candidates").textContent = (data.hunter&&data.hunter.unique_candidates)!=null? data.hunter.unique_candidates : (data.analysis&&data.analysis.analyzed_count)|| "—";
+  $("m-new").textContent = (data.hunter&&data.hunter.stage_counts&&data.hunter.stage_counts.new_in_history)!=null? data.hunter.stage_counts.new_in_history : "—";
+  $("m-reqs").textContent = (data.hunter&&data.hunter.provider_request_count)!=null? data.hunter.provider_request_count : "—";
+  $("verpill").textContent = data.version || "v1.0.0";
+
+  const ref=data.reference||{};
+  $("ref-sym").textContent = ref.available? (ref.symbol||"REF") : "REF (niedostępny)";
+  $("ref-mint").textContent = ref.mint||"";
+  if(ref.available){
+    $("ref-meta").textContent = `Źródło: ${ref.source||"—"} · MC ${money(ref.market_cap_usd)} · Liq ${money(ref.liquidity_usd)} · Vol24h ${money(ref.volume_24h_usd)} · ${ref.fetched_at? new Date(ref.fetched_at*1000).toISOString():""}`;
+  }else{
+    $("ref-meta").textContent = ref.error || "Nie udało się pobrać profilu referencyjnego";
+  }
+
+  const rows=data.results||[];
+  if(!rows.length){
+    tbody.innerHTML = `<tr><td colspan="9" class="error">Brak wyników. ${(data.hunter&&data.hunter.message)|| data.message|| ""}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map((item,i)=>{
+    const t=item.token||{};
+    const s=item.sentinel||{};
+    const o=item.overmind||{};
+    const img=t.image_uri? `<img src="${esc(t.image_uri)}" alt="" loading="lazy" onerror="this.remove()">`: (t.symbol||"?").slice(0,3);
+    return `<tr>
+      <td>${i+1}</td>
+      <td><div class="token"><div class="tokenlogo">${img}</div><div><b>${esc(t.symbol||"?")}</b><div class="mono">${esc((t.address||"").slice(0,6))}…${esc((t.address||"").slice(-4))}</div></div></div></td>
+      <td>${tag(t.hunter_category, (t.hunter_score??"—")+" · "+(t.hunter_category||""))}</td>
+      <td>${tag(s.risk_level, (s.risk_level||"—")+" ("+(s.risk_score??"—")+")")}</td>
+      <td>${tag(o.verdict, (o.verdict||"—")+" ("+(o.potential_score??"—")+")")}</td>
+      <td>${horizonsHtml(t.horizon_scores)}</td>
+      <td>MC ${money(t.market_cap_usd)}<br>Liq ${money(t.liquidity_usd)}<br>Vol ${money(t.volume_24h_usd)} · ${pct(t.price_change_24h)}</td>
+      <td>${tag(t.novelty, t.novelty||"—")}${t.score_delta!=null? `<div class="mono">Δ ${t.score_delta}</div>`:""}</td>
+      <td><details class="rowdetail"><summary>rozwiń</summary>${detailHtml(item)}</details></td>
+    </tr>`;
+  }).join("");
+}
+
+async function scan(){
+  const limit=$("limit").value||12;
+  $("btn-scan").disabled=true;
+  $("status").textContent="Skanowanie żywych API…";
+  try{
+    const r=await fetch("/api/hunt?limit="+encodeURIComponent(limit));
+    const data=await r.json();
+    if(!r.ok){ throw new Error(data.error||data.message||("HTTP "+r.status)); }
+    render(data);
+    $("status").textContent="OK · "+(data.timestamp||"")+" · cache="+(data.hunter&&data.cache|| data.cache||"live");
+  }catch(e){
+    $("status").textContent="Błąd: "+e.message;
+    tbody.innerHTML=`<tr><td colspan="9" class="error">${esc(e.message)}</td></tr>`;
+  }finally{
+    $("btn-scan").disabled=false;
+  }
+}
+$("btn-scan").addEventListener("click", scan);
+</script>
+</body>
+</html>
+"""
+
+
+def _analyze_token(token: dict) -> dict:
+    """Run independent SENTINEL + OVERMIND on a HUNTER token dict."""
+    return {
+        "token": token,
+        "sentinel": assess(token),
+        "overmind": analyze(token),
+    }
+
+
+def _analyze_pair(pair: dict) -> dict:
+    return {
+        "pair": pair,
+        "sentinel": assess_pair(pair),
+        "overmind": analyze_pair(pair),
+    }
+
+
+async def dispatch(path: str, query: str):
+    params = parse_qs(query or "")
+    path = (path or "/").rstrip("/") or "/"
+
+    if path in ("/", "/index", "/index.html"):
+        return HTML, 200, "text/html; charset=utf-8"
+
+    if path == "/health":
+        kv = await kv_diagnostics()
+        return {
+            "system": "PHANTOM AI",
+            "version": VERSION,
+            "status": "ok",
+            "timestamp": _now(),
+            "kv": kv,
+        }, 200, "application/json; charset=utf-8"
+
+    if path == "/api/agents":
+        return {
+            "system": "PHANTOM AI",
+            "version": VERSION,
+            "agents": [
+                {
+                    "id": "HUNTER",
+                    "role": "Multi-source discovery of graduated Solana Pump.fun / PumpSwap tokens",
+                    "sources": ["pump.fun boards (movers,new)", "DexScreener boosts+pairs", "GeckoTerminal new pools (aux)", "KV history"],
+                },
+                {
+                    "id": "SENTINEL",
+                    "role": "Independent market-structure risk screen",
+                    "inputs": ["liquidity", "volume", "flow", "concentration", "age", "anomalies"],
+                },
+                {
+                    "id": "OVERMIND",
+                    "role": "Independent project / narrative / community potential screen",
+                    "inputs": ["description metadata", "links presence", "replies", "holders", "narrative cues"],
+                },
+            ],
+            "reference_token": REFERENCE_TOKEN_MINT,
+            "timestamp": _now(),
+        }, 200, "application/json; charset=utf-8"
+
+    if path == "/api/reference":
+        ref = await build_reference_profile()
+        return {
+            "system": "PHANTOM AI",
+            "reference": ref,
+            "timestamp": _now(),
+            "notice": "Reference profile is for feature comparison only and never receives a ranking bonus.",
+        }, 200, "application/json; charset=utf-8"
+
+    if path == "/api/hunt":
+        try:
+            limit = int((params.get("limit") or ["12"])[0])
+        except ValueError:
+            limit = 12
+        limit = max(1, min(limit, 20))
+        scan = await scan_latest(limit=limit)
+        tokens = scan.get("tokens") or []
+        results = []
+        failures = []
         for token in tokens:
-            pair={"chainId":token.get("chain"),"baseToken":{"address":token.get("address"),"name":token.get("name"),"symbol":token.get("symbol")},
-              "quoteToken":{"symbol":"USD"},"priceUsd":token.get("price_usd"),
-              "liquidity":{"usd":token.get("liquidity_usd")},"volume":{"h24":token.get("volume_24h_usd")},
-              "priceChange":{"h24":token.get("price_change_24h")}}
-            item={"market":{"chain":token.get("chain"),"stage":token.get("stage"),"bonding_curve_progress":token.get("bonding_curve_progress"),"dex":"Pump.fun launch market","pair_address":None,
-              "token":token.get("name"),"symbol":token.get("symbol"),"token_address":token.get("address"),
-              "quote_token":"USD","price_usd":token.get("price_usd"),"liquidity_usd":token.get("liquidity_usd"),
-              "volume_24h_usd":token.get("volume_24h_usd"),"price_change_24h":token.get("price_change_24h"),
-              "txns_24h":token.get("txns_24h"),"fdv_usd":token.get("fdv_usd"),"url":token.get("url"),
-              "hunter_score":token.get("hunter_score"),"hunter_category":token.get("hunter_category"),
-              "market_score":token.get("market_score"),"project_score":token.get("project_score"),"narrative_score":token.get("narrative_score"),
-              "project_data_available":token.get("project_data_available"),"project_evidence":token.get("project_evidence",[]),
-              "project_description":token.get("project_description"),"website":token.get("website"),
-              "twitter":token.get("twitter"),"telegram":token.get("telegram"),"github":token.get("github"),
-              "horizon":token.get("horizon"),"horizon_scores":token.get("horizon_scores"),
-              "reference_example":token.get("reference_example"),"reference_comparison":token.get("reference_comparison"),
-              "source":"Pump.fun"},"sentinel":assess_pair(pair),"overmind":analyze_pair(pair)}
-            results.append(item)
-        risks={};verdicts={}
+            try:
+                results.append(_analyze_token(token))
+            except Exception as exc:
+                failures.append({"address": token.get("address"), "error": str(exc)[:160]})
+
+        risks, verdicts = {}, {}
         for item in results:
-            k=item["sentinel"]["risk_level"];risks[k]=risks.get(k,0)+1
-            k=item["overmind"]["verdict"];verdicts[k]=verdicts.get(k,0)+1
-        return {"system":"PHANTOM AI","version":VERSION,"source":"Pump.fun","timestamp":_now(),
-          "hunter":{"status":scan.get("status"),"results_count":len(tokens),"provider_request_count":scan.get("provider_request_count"),
-            "unique_candidates":scan.get("unique_candidates")},
-          "analysis":{"requested":len(tokens),"analyzed_count":len(results),"failed_count":len(failures),
-            "sentinel_risk_counts":risks,"overmind_verdict_counts":verdicts},
-          "results":results,"failures":failures,
-          "notice":"Global heuristic ranking only; not a prediction or investment advice."},200,"application/json; charset=utf-8"
+            k = item["sentinel"].get("risk_level")
+            risks[k] = risks.get(k, 0) + 1
+            k = item["overmind"].get("verdict")
+            verdicts[k] = verdicts.get(k, 0) + 1
+
+        return {
+            "system": "PHANTOM AI",
+            "version": VERSION,
+            "source": scan.get("source"),
+            "timestamp": _now(),
+            "cache": scan.get("cache"),
+            "hunter": {
+                "status": scan.get("status"),
+                "results_count": len(tokens),
+                "provider_request_count": scan.get("provider_request_count"),
+                "unique_candidates": scan.get("unique_candidates"),
+                "stage_counts": scan.get("stage_counts"),
+                "stage_meta": scan.get("stage_meta"),
+                "selection_method": scan.get("selection_method"),
+                "message": scan.get("message"),
+            },
+            "reference": scan.get("reference"),
+            "analysis": {
+                "requested": len(tokens),
+                "analyzed_count": len(results),
+                "failed_count": len(failures),
+                "sentinel_risk_counts": risks,
+                "overmind_verdict_counts": verdicts,
+            },
+            "results": results,
+            "failures": failures,
+            "notice": (
+                "Global heuristic ranking only; not a prediction or investment advice. "
+                "SENTINEL and OVERMIND are independent — a positive OVERMIND verdict does not clear SENTINEL warnings."
+            ),
+        }, 200, "application/json; charset=utf-8"
+
     if path.startswith("/api/token/"):
-        addr=path[len("/api/token/"):];raw=(params.get("chain_id") or ["eth"])[0].lower()
-        if raw not in ALLOWED:return {"error":"Unsupported network. Use eth, bsc or sol."},400,"application/json; charset=utf-8"
-        try:pairs=await get_token_pairs(addr,ALLOWED[raw])
-        except Exception as exc:return {"error":str(exc)[:220]},502,"application/json; charset=utf-8"
-        return {"system":"PHANTOM AI","source":"Pump.fun","results_count":len(pairs),
-                "results":[_analyze_pair(p) for p in pairs[:10]]},200,"application/json; charset=utf-8"
-    return {"error":"Not found"},404,"application/json; charset=utf-8"
+        addr = path[len("/api/token/") :]
+        raw = (params.get("chain_id") or ["sol"])[0].lower()
+        if raw not in ALLOWED:
+            return {"error": "Unsupported network. Use sol, eth or bsc."}, 400, "application/json; charset=utf-8"
+        try:
+            pairs = await get_token_pairs(addr, ALLOWED[raw])
+        except Exception as exc:
+            return {"error": str(exc)[:220]}, 502, "application/json; charset=utf-8"
+        return {
+            "system": "PHANTOM AI",
+            "source": "DexScreener",
+            "results_count": len(pairs),
+            "results": [_analyze_pair(p) for p in pairs[:10]],
+            "timestamp": _now(),
+        }, 200, "application/json; charset=utf-8"
+
+    return {"error": "Not found"}, 404, "application/json; charset=utf-8"

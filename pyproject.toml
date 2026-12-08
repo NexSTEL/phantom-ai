@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phantom-ai"
-version = "0.3.2"
-description = "Autonomous Crypto Intelligence for Cloudflare Python Workers"
+version = "1.0.0"
+description = "PHANTOM AI — Pump.fun / PumpSwap token discovery and multi-horizon analysis for Cloudflare Python Workers"
 requires-python = ">=3.13"
 dependencies = []
 
