@@ -159,51 +159,66 @@ async def _native_details(network):
     return n
 
 async def _scan_tokens(limit=30):
-    # DexPaprika global token search spans all indexed networks.
-    # Combine top USD-volume and top 24h-gainers lists, then rank unique tokens.
+    # Use the documented per-network token-search endpoint, then combine all
+    # candidates into one cross-chain ranking. No pair rows are treated as tokens.
+    networks=("ethereum","bsc","solana")
     candidates_by_key={}
     rows_seen=0
-    for order in ("volume_usd_24h","price_change_percentage_24h"):
-        url=f"{API}/tokens/search?order_by={order}&sort=desc&limit=100"
-        status,payload,retry=await _fetch_json(url)
-        if status==429: raise RuntimeError("DexPaprika HTTP 429"+(f"; Retry-After {retry}s" if retry else ""))
-        if status<200 or status>=300: raise RuntimeError(f"DexPaprika HTTP {status}")
-        rows=_rows(payload); rows_seen+=len(rows)
-        for row in rows:
-            if not isinstance(row,dict): continue
-            network=str(_first(row,"chain","network","network_id") or "").lower()
-            if network not in {"ethereum","bsc","solana"}: continue
-            address=_first(row,"id","address","token_address")
-            symbol=str(_first(row,"symbol","ticker") or "").upper()
-            if not network or not address: continue
-            if symbol in STABLE: continue
-            key=f"{network}:{str(address).lower()}"
-            t={"chain":network,"address":address,"symbol":symbol,
-              "name":_first(row,"name","token_name") or symbol or str(address)[:10],
-              "price_usd":_first(row,"price_usd","last_price_usd","price"),
-              "liquidity_usd":_first(row,"liquidity_usd","liquidity"),
-              "volume_24h_usd":_first(row,"volume_usd_24h","volume_24h_usd","volume_usd"),
-              "price_change_24h":_first(row,"price_change_percentage_24h","price_change_24h"),
-              "txns_24h":_first(row,"txns_24h","transactions_24h","transactions"),
-              "fdv_usd":_first(row,"fdv_usd","market_cap_usd","fdv"),
-              "source":"DexPaprika",
-              "url":f"https://dexpaprika.com/{network}/token/{address}"}
-            prev=candidates_by_key.get(key,{})
-            prev.update({k:v for k,v in t.items() if v is not None})
-            candidates_by_key[key]=prev
+    request_count=0
+    errors=[]
+    for network in networks:
+        for order in ("volume_usd_24h","price_change_percentage_24h"):
+            url=(f"{API}/networks/{quote(network,safe='_-')}/tokens/search"
+                 f"?order_by={order}&sort=desc&limit=100")
+            status,payload,retry=await _fetch_json(url)
+            request_count+=1
+            if status==429:
+                raise RuntimeError("DexPaprika HTTP 429"+(f"; Retry-After {retry}s" if retry else ""))
+            if status<200 or status>=300:
+                errors.append(f"{network} {order}: HTTP {status}")
+                continue
+            rows=_rows(payload)
+            rows_seen+=len(rows)
+            for row in rows:
+                if not isinstance(row,dict): continue
+                t=_norm_token(row,network)
+                address=t.get("address")
+                symbol=str(t.get("symbol") or "").upper()
+                if not address or not symbol or symbol in STABLE: continue
+                # Some token-search responses use canonical field names.
+                if t.get("volume_24h_usd") is None:
+                    t["volume_24h_usd"]=_first(row,"volume_usd_24h","volume_24h_usd")
+                if t.get("price_change_24h") is None:
+                    t["price_change_24h"]=_first(row,"price_change_percentage_24h","price_change_24h")
+                if t.get("liquidity_usd") is None:
+                    t["liquidity_usd"]=_first(row,"liquidity_usd")
+                if t.get("price_usd") is None:
+                    t["price_usd"]=_first(row,"price_usd","last_price_usd")
+                if t.get("txns_24h") is None:
+                    t["txns_24h"]=_first(row,"txns_24h")
+                if t.get("fdv_usd") is None:
+                    t["fdv_usd"]=_first(row,"fdv_usd")
+                key=f"{network}:{str(address).lower()}"
+                prev=candidates_by_key.get(key,{})
+                prev.update({k:v for k,v in t.items() if v is not None})
+                candidates_by_key[key]=prev
     candidates=list(candidates_by_key.values())
-    for t in candidates:
-        t["hunter_score"]=_score(t)
-        t["hunter_category"]=_category(t["hunter_score"],_num(t.get("price_change_24h")),_num(t.get("liquidity_usd")))
-    candidates.sort(key=lambda t:(t["hunter_score"],_num(t.get("volume_24h_usd")),
-                                  _num(t.get("txns_24h")),_num(t.get("price_change_24h"))),reverse=True)
+    if not candidates and errors:
+        raise RuntimeError("DexPaprika: "+"; ".join(errors)[:180])
+    for token in candidates:
+        token["hunter_score"]=_score(token)
+        token["hunter_category"]=_category(token["hunter_score"],
+            _num(token.get("price_change_24h")),_num(token.get("liquidity_usd")))
+    candidates.sort(key=lambda t:(t["hunter_score"],
+        _num(t.get("volume_24h_usd")),_num(t.get("txns_24h")),
+        _num(t.get("price_change_24h"))),reverse=True)
     selected=candidates[:limit]
     return {"agent":"HUNTER","source":"DexPaprika","network":"all",
       "status":"success" if selected else "empty","results_count":len(selected),
       "selected_token_count":len(selected),"tokens_seen":rows_seen,
-      "unique_candidates":len(candidates),"provider_request_count":2,
-      "tokens":selected,
-      "selection_method":"global cross-network token search; merge top 24h USD-volume and price-gainer lists; exclude stablecoins; rank by liquidity, USD volume, transactions, 24h momentum and FDV"}
+      "unique_candidates":len(candidates),"provider_request_count":request_count,
+      "network_errors":errors,"tokens":selected,
+      "selection_method":"one combined ranking from Ethereum, BNB Chain and Solana token-search results; stablecoins excluded; scored by USD liquidity, 24h USD volume, transactions, 24h momentum and FDV"}
 
 async def scan_latest(chain_id=None,limit=30):
     safe_limit=max(1,min(int(limit),30))
