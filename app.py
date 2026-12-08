@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.4 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.5 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -197,10 +197,9 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 </div>
 
 <p class="note">
-  PHANTOM AI korzysta wyłącznie z publicznych API (Pump.fun frontend boards, DexScreener, opcjonalnie GeckoTerminal).
-  Brakujące pola są oznaczane jako niedostępne — nie są zastępowane zerami w logice oceny.
-  Analiza stron WWW i postów społecznościowych nie jest wykonywana w Workerze (limity czasu / ToS); oceniana jest treść metadanych zwróconych przez źródła.
-  Wyniki to heurystyki, nie prognozy ani rekomendacje inwestycyjne.
+  Lista 30 tokenów Solana, które przeszły bonding curve (complete) lub mają aktywną parę na DEX — czyli takie, przy których pojawia się zielony przycisk Buy na Pump.fun / PumpSwap / DexScreener.
+  Mogą pochodzić z Pump.fun i z innych źródeł. Ranking od najbardziej obiecujących (recovery + narracja + aktywność).
+  To heurystyki, nie porada inwestycyjna.
 </p>
 </main>
 <script>
@@ -217,6 +216,18 @@ function money(v){
   return "$"+n.toFixed(0);
 }
 function pct(v){ if(v==null||v==="") return "—"; const n=Number(v); return isFinite(n)? (n>0?"+":"")+n.toFixed(1)+"%":"—"; }
+
+function upsidePct(t){
+  // Heuristic 0-100 "szansa wzrostu" from available scores. Not a calibrated probability.
+  const hs = Number(t.hunter_score) || 0;
+  const h = t.horizon_scores || {};
+  const short = (h.short_term_1_2d || {}).score || 0;
+  const mid = (h.mid_term_3_7d || {}).score || 0;
+  let v = Math.round(hs * 0.45 + short * 0.35 + mid * 0.20);
+  if (v < 0) v = 0;
+  if (v > 100) v = 100;
+  return v;
+}
 
 function horizonsHtml(h){
   if(!h) return "—";
@@ -297,7 +308,7 @@ function render(data){
     return `<tr>
       <td>${i+1}</td>
       <td><div class="token"><div class="tokenlogo">${img}</div><div><b>${esc(t.symbol||"?")}</b><div class="mono">${esc((t.address||"").slice(0,6))}…${esc((t.address||"").slice(-4))}</div></div></div></td>
-      <td>${tag(t.hunter_category, (t.hunter_score??"—")+" · "+(t.hunter_category||""))}</td>
+      <td>${tag(t.hunter_category, (t.hunter_score??"—")+" · "+(t.hunter_category||""))}<br><span class="tag" style="background:#14532d;color:#86efac;margin-top:4px">${upsidePct(t)}%</span></td>
       <td>${tag(s.risk_level, (s.risk_level||"—")+" ("+(s.risk_score??"—")+")")}</td>
       <td>${tag(o.verdict, (o.verdict||"—")+" ("+(o.potential_score??"—")+")")}</td>
       <td>${horizonsHtml(t.horizon_scores)}</td>
