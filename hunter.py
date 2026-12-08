@@ -210,42 +210,75 @@ async def _fetch_pump(url):
     return status,await response.json()
 
 def _pump_score(row, graduated):
-    # Score available public launch metrics; missing volume/holder metrics are not fabricated.
-    mc=_num(_first(row,"usd_market_cap","market_cap_usd","market_cap"))
-    sol_res=_num(_first(row,"real_sol_reserves","virtual_sol_reserves"))/1_000_000_000
-    progress=_num(_first(row,"bonding_curve_progress","progress","bonding_curve_pct"))
-    if progress>1: progress/=100
-    age=0
-    created=_num(_first(row,"created_timestamp","created_at"))
-    if created:
-        if created>10_000_000_000: created/=1000
-        age=max(0,(time.time()-created)/3600)
-    vol=_num(_first(row,"volume_24h","volume_24h_usd","usd_volume_24h"))
-    tx=_num(_first(row,"txns_24h","transactions_24h","trade_count"))
-    score=0
-    if mc:
-        if 8000<=mc<=150000: score+=28
-        elif 150000<mc<=500000: score+=22
-        elif 500000<mc<=2000000: score+=14
-        elif mc>10000000: score-=12
-        else: score+=8
-    if vol:
-        score+= min(20, round(10*vol/max(mc,1)))
-    if tx:
-        score+=min(15,round(tx/30))
-    if not graduated and progress:
-        if .65<=progress<.95: score+=22
-        elif .4<=progress<.65: score+=14
-        elif progress>=.95: score+=8
-        elif progress<.15: score-=4
-    if graduated: score+=8
-    if age:
-        if age<=1: score+=10
-        elif age<=6: score+=8
-        elif age<=24: score+=4
-        elif age>168: score-=8
-    if sol_res and sol_res<2: score-=10
-    return max(0,min(100,score))
+    """Rank migrated Pump.fun tokens using only metrics actually present in feed."""
+    mc = _num(_first(row, "usd_market_cap", "market_cap_usd", "market_cap"))
+    sol_res = _num(_first(row, "real_sol_reserves", "virtual_sol_reserves")) / 1_000_000_000
+    vol = _num(_first(row, "volume_24h", "volume_24h_usd", "usd_volume_24h", "volume"))
+    tx = _num(_first(row, "txns_24h", "transactions_24h", "trade_count", "num_txns"))
+    buys = _num(_first(row, "buy_count_24h", "buys_24h", "buy_count"))
+    sells = _num(_first(row, "sell_count_24h", "sells_24h", "sell_count"))
+    replies = _num(_first(row, "reply_count", "replies"))
+    change = _num(_first(row, "price_change_24h", "price_change_percentage_24h"))
+
+    created = _num(_first(row, "created_timestamp", "created_at"))
+    if created > 10_000_000_000:
+        created /= 1000
+    age_h = max(0, (time.time() - created) / 3600) if created else 0
+
+    score = 0
+    # Prefer established-but-still-small migrated tokens; penalize already huge caps.
+    if 20_000 <= mc <= 150_000: score += 22
+    elif 150_000 < mc <= 500_000: score += 18
+    elif 500_000 < mc <= 1_500_000: score += 12
+    elif 1_500_000 < mc <= 5_000_000: score += 6
+    elif mc > 20_000_000: score -= 15
+    elif mc and mc < 8_000: score -= 8
+
+    # Volume relative to cap is more useful than raw volume alone.
+    if vol > 0 and mc > 0:
+        turnover = vol / mc
+        if 0.15 <= turnover <= 1.5: score += 22
+        elif 0.05 <= turnover < 0.15 or 1.5 < turnover <= 3: score += 14
+        elif 0.02 <= turnover < 0.05: score += 7
+        elif turnover > 5: score -= 8  # possible churn / wash activity
+    elif vol > 0:
+        score += 5
+
+    if tx >= 1000: score += 15
+    elif tx >= 300: score += 12
+    elif tx >= 100: score += 8
+    elif tx >= 30: score += 4
+
+    if buys + sells > 0:
+        buy_ratio = buys / (buys + sells)
+        if 0.55 <= buy_ratio <= 0.75: score += 12
+        elif 0.50 <= buy_ratio < 0.55 or 0.75 < buy_ratio <= 0.85: score += 6
+        elif buy_ratio > 0.90: score -= 5  # unusually one-sided activity
+        elif buy_ratio < 0.45: score -= 10
+
+    # A healthy, moderate price trend beats an already vertical pump.
+    if 3 <= change <= 25: score += 12
+    elif 0 < change < 3: score += 6
+    elif 25 < change <= 60: score += 5
+    elif change > 100: score -= 12
+    elif change < -15: score -= 12
+
+    if age_h:
+        if 2 <= age_h <= 72: score += 8
+        elif age_h < 2: score += 3
+        elif age_h <= 168: score += 4
+        elif age_h > 720: score -= 8
+
+    # Real SOL reserves are a liquidity proxy; don't invent a USD liquidity value.
+    if sol_res >= 100: score += 8
+    elif sol_res >= 30: score += 6
+    elif sol_res >= 10: score += 3
+    elif sol_res and sol_res < 5: score -= 10
+
+    if replies >= 100: score += 3
+    elif replies >= 20: score += 2
+    if not graduated: score -= 20
+    return max(0, min(100, round(score)))
 
 async def _scan_tokens(limit=20):
     # Bounded Pump.fun discovery via its public board feeds.
