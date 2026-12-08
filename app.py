@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.1.1 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.1.2 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -54,7 +54,7 @@ HTML = r"""<!doctype html>
   --amber:#f0b429;--red:#f07178;--purple:#a78bfa;
 }
 *{box-sizing:border-box}
-body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#00ff41;background:#000;margin:0;background:#000;color:#00ff41;font:14.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#00ff41;background:#000;margin:0} .wrap{position:relative;z-index:1}
 .wrap{max-width:1280px;margin:0 auto;padding:20px 18px 48px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px}
 .brandline{display:flex;gap:12px;align-items:center}
@@ -120,14 +120,14 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 <header class="top">
   <div class="brandline">
     <svg class="logo" viewBox="0 0 64 64" aria-label="PHANTOM AI">
-      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#65f0ee"/><stop offset="1" stop-color="#4779ff"/></linearGradient></defs>
-      <path d="M32 3 57 17v30L32 61 7 47V17Z" fill="#10223a" stroke="url(#g)" stroke-width="2.5"/>
-      <path d="m18 43 8-24h8l-8 24zm13 0 8-24h8l-8 24z" fill="url(#g)"/>
-      <path d="M22 32h20" stroke="#d7fbff" stroke-width="2.5" stroke-linecap="round"/>
+      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#00ff41"/><stop offset="1" stop-color="#008f11"/></linearGradient></defs>
+      <path d="M32 3 57 17v30L32 61 7 47V17Z" fill="#001100" stroke="#00ff41" stroke-width="2.5"/>
+      <path d="M32 16c-6 0-10 4-10 9v8c0 2 1 4 3 5l-2 6h18l-2-6c2-1 3-3 3-5v-8c0-5-4-9-10-9z" fill="#00ff41"/>
+      <circle cx="28" cy="22" r="1.5" fill="#000"/><circle cx="36" cy="22" r="1.5" fill="#000"/>
     </svg>
     <div>
       <div class="brand">PHANTOM <span>AI</span></div>
-      <div class="sub">Skaner tokenów Solana (Pump.fun + DEX). HUNTER odkrywa, SENTINEL ocenia ryzyko, OVERMIND ocenia narrację. Heurystyki, nie porada.</div>
+      <div class="sub">PHANTOM AI to wieloźródłowy skaner tokenów Solana. HUNTER odkrywa projekty po migracji z Pump.fun oraz aktywne pary z DexScreener i GeckoTerminal. SENTINEL niezależnie ocenia ryzyko rynkowe (płynność, wolumen, flow). OVERMIND ocenia potencjał narracyjny i footprint projektu na podstawie metadanych. Ranking oparty na transparentnych heurystykach — nie jest rekomendacją inwestycyjną.</div>
     </div>
   </div>
   <div class="pill" id="verpill">v1.0.0</div>
@@ -198,7 +198,29 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
   To heurystyki, nie porada inwestycyjna.
 </p>
 </main>
+<canvas id="matrix" style="position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:0;opacity:0.15"></canvas>
 <script>
+const canvas = document.getElementById("matrix");
+const ctx = canvas.getContext("2d");
+function resize(){ canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+resize(); window.addEventListener("resize", resize);
+const chars = "01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+const fontSize = 14;
+let drops = Array(Math.floor(canvas.width / fontSize)).fill(1);
+function draw(){
+  ctx.fillStyle = "rgba(0,0,0,0.05)";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = "#00ff41";
+  ctx.font = fontSize + "px monospace";
+  for(let i=0;i<drops.length;i++){
+    const text = chars[Math.floor(Math.random()*chars.length)];
+    ctx.fillText(text, i*fontSize, drops[i]*fontSize);
+    if(drops[i]*fontSize > canvas.height && Math.random() > 0.975) drops[i] = 0;
+    drops[i]++;
+  }
+}
+setInterval(draw, 50);
+
 const $ = (id) => document.getElementById(id);
 function setText(id, text){
   const el = $(id);
