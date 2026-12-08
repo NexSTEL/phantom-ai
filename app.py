@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.1.5 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.1.6 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -163,7 +163,7 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 <div class="controls">
   <button class="primary" id="btn-scan" data-i18n="scan">Skanuj teraz</button>
   <button id="btn-lang" style="padding:10px 16px;font-size:14px;font-weight:700;border:1px solid #00ff41;background:#001100;color:#00ff41">EN</button>
-  <span class="status" id="status">Gotowy</span>
+  <span class="status" id="status">Gotowy</span> <span class="status" id="countdown" style="margin-left:8px;color:#00ff41"></span>
 </div>
 
 <div class="tablewrap">
@@ -420,6 +420,28 @@ async function scan(){
 if($("btn-scan")) $("btn-scan").addEventListener("click", scan);
 
 // Auto-scan on load
+scan();
+
+// Auto-refresh roughly every 30s with slight randomness so it feels live
+function scheduleRefresh(){
+  const jitter = Math.random() * 10000 - 5000;
+  const delay = 30000 + jitter;
+  setTimeout(() => {
+    scan().finally(scheduleRefresh);
+  }, Math.max(20000, delay));
+}
+scheduleRefresh();
+
+// Auto-refresh roughly every 30s with slight randomness
+function scheduleRefresh(){
+  const jitter = Math.random() * 10000 - 5000;
+  const delay = 30000 + jitter;
+  setTimeout(() => {
+    scan().finally(scheduleRefresh);
+  }, Math.max(20000, delay));
+}
+scheduleRefresh();
+
 scan();
 </script>
 </body>
