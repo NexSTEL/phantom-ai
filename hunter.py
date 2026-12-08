@@ -94,7 +94,7 @@ def _norm_token(row,network):
     # Provider fields are USD-denominated and token-aggregated across its pools.
     return {"chain":network,"address":address,"symbol":str(symbol).upper(),"name":name,
       "price_usd":_first(row,"price_usd","last_price_usd","price"),
-      "liquidity_usd":_first(row,"liquidity_usd","liquidity"),
+      "liquidity_usd":_first(row,"liquidity_usd","usd_liquidity","liquidity"),
       "volume_24h_usd":_first(row,"volume_usd_24h","volume_24h_usd","volume_usd"),
       "price_change_24h":_first(row,"price_change_percentage_24h","price_change_24h"),
       "txns_24h":_first(row,"txns_24h","transactions_24h","transactions"),
@@ -212,78 +212,42 @@ async def _fetch_pump(url):
     return status,await response.json()
 
 def _market_score(row, graduated):
-    """Score graduated Pump.fun tokens from fields actually supplied by Pump feeds.
-
-    This is a relative opportunity score, not a calibrated probability. Missing
-    volume/trade fields are treated as unknown, never as positive evidence.
-    """
+    """Market strength from observed Pump.fun fields; missing data earns no bonus."""
     mc = _num(_first(row, "usd_market_cap", "market_cap_usd", "market_cap"))
+    liq = _num(_first(row, "liquidity_usd", "usd_liquidity", "liquidity"))
     real_sol = _num(_first(row, "real_sol_reserves")) / 1_000_000_000
-    virtual_sol = _num(_first(row, "virtual_sol_reserves")) / 1_000_000_000
-    sol_res = real_sol or virtual_sol
     vol = _num(_first(row, "volume_24h_usd", "volume_24h", "usd_volume_24h", "volume"))
     tx = _num(_first(row, "txns_24h", "transactions_24h", "trade_count", "num_txns"))
     buys = _num(_first(row, "buy_count_24h", "buys_24h", "buy_count"))
     sells = _num(_first(row, "sell_count_24h", "sells_24h", "sell_count"))
-    replies = _num(_first(row, "reply_count", "replies"))
     change = _num(_first(row, "price_change_24h", "price_change_percentage_24h", "change_24h"))
-    created = _num(_first(row, "created_timestamp", "created_at"))
-    if created > 10_000_000_000: created /= 1000
-    age_h = max(0, (time.time() - created) / 3600) if created else 0
-
-    score = 35  # neutral baseline; positive evidence must lift it
-    # Favor small/mid-cap graduates with room to run, without blindly favoring dust.
-    if 25_000 <= mc <= 250_000: score += 15
-    elif 250_000 < mc <= 1_000_000: score += 12
-    elif 1_000_000 < mc <= 3_000_000: score += 7
-    elif mc > 15_000_000: score -= 15
-    elif 0 < mc < 10_000: score -= 12
-    elif mc <= 0: score -= 8
-
-    # Real reserve depth is a useful, if imperfect, liquidity proxy.
-    if real_sol >= 100: score += 12
-    elif real_sol >= 40: score += 9
-    elif real_sol >= 15: score += 5
-    elif real_sol > 0 and real_sol < 8: score -= 12
-    elif not real_sol and virtual_sol >= 30: score += 2
-
-    # Only use turnover if the feed actually provides it.
+    score = 30
+    if 25000 <= mc <= 500000: score += 12
+    elif 500000 < mc <= 3000000: score += 7
+    elif mc > 20000000: score -= 12
+    elif 0 < mc < 10000: score -= 10
+    if liq >= 100000: score += 14
+    elif liq >= 25000: score += 10
+    elif liq >= 5000: score += 5
+    elif liq > 0: score -= 10
+    elif real_sol >= 30: score += 5
     if vol > 0 and mc > 0:
-        turnover = vol / mc
-        if 0.08 <= turnover <= 0.8: score += 14
-        elif 0.03 <= turnover < 0.08 or 0.8 < turnover <= 1.8: score += 8
-        elif turnover > 4: score -= 10
-        elif turnover < 0.01: score -= 4
-    elif vol > 0:
-        score += 3
-
-    if tx >= 500: score += 10
-    elif tx >= 150: score += 7
-    elif tx >= 50: score += 4
-    elif tx > 0: score += 1
-
+        ratio = vol / mc
+        if .08 <= ratio <= .8: score += 12
+        elif .03 <= ratio < .08 or .8 < ratio <= 1.5: score += 7
+        elif ratio > 4: score -= 10
+    if tx >= 500: score += 8
+    elif tx >= 150: score += 5
+    elif tx >= 40: score += 3
     if buys + sells > 0:
-        buy_ratio = buys / (buys + sells)
-        if 0.56 <= buy_ratio <= 0.72: score += 12
-        elif 0.51 <= buy_ratio < 0.56 or 0.72 < buy_ratio <= 0.82: score += 6
-        elif buy_ratio > 0.90: score -= 8
-        elif buy_ratio < 0.45: score -= 12
-
-    # Prefer sustainable positive momentum, penalize exhausted vertical moves.
-    if 5 <= change <= 35: score += 10
-    elif 0 < change < 5: score += 4
+        br = buys / (buys + sells)
+        if .55 <= br <= .72: score += 12
+        elif .50 <= br < .55 or .72 < br <= .82: score += 5
+        elif br > .90 or br < .42: score -= 10
+    if 4 <= change <= 35: score += 10
+    elif 0 < change < 4: score += 4
     elif 35 < change <= 70: score += 3
-    elif change > 100: score -= 12
-    elif change < -12: score -= 12
-
-    if age_h:
-        if 6 <= age_h <= 96: score += 7
-        elif 2 <= age_h < 6: score += 3
-        elif 96 < age_h <= 240: score += 3
-        elif age_h < 2: score -= 2
-        elif age_h > 720: score -= 5
-    if replies >= 100: score += 3
-    elif replies >= 25: score += 2
+    elif change > 100 or change < -15: score -= 10
     if not graduated: score -= 30
     return max(0, min(100, round(score)))
 
@@ -359,6 +323,18 @@ def _project_horizon(row):
     return "LONGER TERM WATCH"
 
 
+def _horizon_scores(row, market_score, project_score, narrative_score):
+    """Separate heuristic opportunity scores; these are not probability forecasts."""
+    change = _num(_first(row, "price_change_24h", "price_change_percentage_24h", "change_24h"))
+    replies = _num(_first(row, "reply_count", "replies"))
+    holders = _num(_first(row, "holder_count", "holders", "num_holders"))
+    project = project_score if project_score is not None else 35
+    narrative = narrative_score if narrative_score is not None else 35
+    fast = max(0, min(100, round(market_score * .70 + max(0, min(100, 50 + change)) * .20 + min(100, replies) * .10)))
+    growth = max(0, min(100, round(market_score * .50 + project * .25 + narrative * .15 + min(100, holders / 10) * .10)))
+    longer = max(0, min(100, round(project * .35 + narrative * .30 + min(100, holders / 10) * .20 + min(100, replies / 2) * .15)))
+    return {"fast_1_2d": fast, "growth_3_7d": growth, "longer_term": longer}
+
 def _category(score, change, liquidity):
     if score >= 75: return "BREAKOUT"
     if score >= 65: return "EARLY GEM"
@@ -392,7 +368,7 @@ async def _scan_tokens(limit=20):
             price=_first(row,"price_usd","price")
             item={"chain":"solana","address":address,"symbol":symbol,
               "name":_first(row,"name") or symbol,"price_usd":price,
-              "liquidity_usd":_first(row,"liquidity_usd","liquidity"),
+              "liquidity_usd":_first(row,"liquidity_usd","usd_liquidity","liquidity"),
               "volume_24h_usd":_first(row,"volume_24h_usd","volume_24h","volume"),
               "price_change_24h":_first(row,"price_change_24h","price_change_percentage_24h"),
               "txns_24h":_first(row,"txns_24h","trade_count","num_txns"),
@@ -406,7 +382,7 @@ async def _scan_tokens(limit=20):
             project_score, project_evidence, project_data_available, narrative_score = _project_score(row)
             # Combine observable market strength and project footprint. If project
             # metadata is absent, do not fabricate a fundamental score.
-            total_score=round(market_score*0.55 + project_score*0.30 + (narrative_score or 0)*0.15) if project_data_available else market_score
+            total_score=round(market_score*0.45 + project_score*0.30 + (narrative_score or 0)*0.15 + min(100, _num(_first(row,"reply_count","replies")))*0.10) if project_data_available else market_score
             item["market_score"]=market_score
             item["project_score"]=project_score if project_data_available else None
             item["narrative_score"]=narrative_score
@@ -418,8 +394,10 @@ async def _scan_tokens(limit=20):
             item["telegram"]=_first(row,"telegram","telegram_url")
             item["github"]=_first(row,"github","github_url")
             item["horizon"]=_project_horizon(row)
+            item["horizon_scores"]=_horizon_scores(row, market_score, project_score if project_data_available else None, narrative_score)
             item["hunter_score"]=total_score
             item["reference_example"] = address == REFERENCE_TOKEN_MINT
+            item["reference_comparison"] = "REFERENCE TOKEN" if address == REFERENCE_TOKEN_MINT else "Reference profile unavailable in current feed; no similarity claim"
             item["hunter_category"]=_category(item["hunter_score"],_num(item.get("price_change_24h")),_num(item.get("liquidity_usd")))
             candidates.append(item)
     unique={}
@@ -433,7 +411,7 @@ async def _scan_tokens(limit=20):
       "unique_candidates":len(candidates),"provider_request_count":request_count,
       "stage_counts":{"bonding_curve":0,"graduated_pumpswap":len(candidates)},
       "network_errors":errors,"tokens":selected,
-      "selection_method":"Two bounded Pump.fun board feeds (movers and newest), deduplicated; only complete=true migrated PumpSwap tokens are ranked by market strength (55%), observable project footprint (30%) and narrative signals (15%) when metadata exists."}
+      "selection_method":"Two bounded Pump.fun board feeds (movers and newest), deduplicated; only complete=true migrated PumpSwap tokens are ranked by market strength, project metadata, narrative and community evidence. Three separate horizon scores are displayed."}
 
 async def scan_latest(chain_id=None,limit=20):
     safe_limit=max(1,min(int(limit),20))
