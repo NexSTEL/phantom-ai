@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.5 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.6 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -204,6 +204,10 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+function setText(id, text){
+  const el = $(id);
+  if(el) el.textContent = text;
+}
 const tbody = $("tbody");
 
 function tag(cls, text){ return `<span class="tag ${cls||""}">${text}</span>`; }
@@ -280,19 +284,19 @@ function detailHtml(item){
 }
 
 function render(data){
-  $("m-status").textContent = (data.hunter&&data.hunter.status)|| data.status || "—";
-  $("m-candidates").textContent = (data.hunter&&data.hunter.unique_candidates)!=null? data.hunter.unique_candidates : (data.analysis&&data.analysis.analyzed_count)|| "—";
-  $("m-new").textContent = (data.hunter&&data.hunter.stage_counts&&data.hunter.stage_counts.new_in_history)!=null? data.hunter.stage_counts.new_in_history : "—";
-  $("m-reqs").textContent = (data.hunter&&data.hunter.provider_request_count)!=null? data.hunter.provider_request_count : "—";
-  $("verpill").textContent = data.version || "v1.0.0";
+  setText("m-status", (data.hunter&&data.hunter.status)|| data.status || "—");
+  setText("m-candidates", (data.hunter&&data.hunter.unique_candidates)!=null? data.hunter.unique_candidates : (data.analysis&&data.analysis.analyzed_count)|| "—");
+  setText("m-new", (data.hunter&&data.hunter.stage_counts&&data.hunter.stage_counts.new_in_history)!=null? data.hunter.stage_counts.new_in_history : "—");
+  setText("m-reqs", (data.hunter&&data.hunter.provider_request_count)!=null? data.hunter.provider_request_count : "—");
+  setText("verpill", data.version || "v1.0.0");
 
   const ref=data.reference||{};
-  $("ref-sym").textContent = ref.available? (ref.symbol||"REF") : "REF (niedostępny)";
-  $("ref-mint").textContent = ref.mint||"";
+  setText("ref-sym", ref.available? (ref.symbol||"REF") : "REF (niedostępny)");
+  setText("ref-mint", ref.mint||"");
   if(ref.available){
-    $("ref-meta").textContent = `Źródło: ${ref.source||"—"} · MC ${money(ref.market_cap_usd)} · Liq ${money(ref.liquidity_usd)} · Vol24h ${money(ref.volume_24h_usd)} · ${ref.fetched_at? new Date(ref.fetched_at*1000).toISOString():""}`;
+    setText("ref-meta", `Źródło: ${ref.source||"—"} · MC ${money(ref.market_cap_usd)} · Liq ${money(ref.liquidity_usd)} · Vol24h ${money(ref.volume_24h_usd)} · ${ref.fetched_at? new Date(ref.fetched_at*1000).toISOString():""}`);
   }else{
-    $("ref-meta").textContent = ref.error || "Nie udało się pobrać profilu referencyjnego";
+    setText("ref-meta", ref.error || "Nie udało się pobrać profilu referencyjnego");
   }
 
   const rows=data.results||[];
@@ -361,10 +365,10 @@ function applyLang(){
     const k = el.getAttribute("data-i18n");
     if(t(k)) el.textContent = t(k);
   });
-  $("btn-lang").textContent = lang === "pl" ? "EN" : "PL";
+  setText("btn-lang", lang === "pl" ? "EN" : "PL");
   document.documentElement.lang = lang;
 }
-$("btn-lang").addEventListener("click", () => {
+if($("btn-lang")) $("btn-lang").addEventListener("click", () => {
   lang = lang === "pl" ? "en" : "pl";
   localStorage.setItem("phantom-lang", lang);
   applyLang();
@@ -373,22 +377,22 @@ applyLang();
 
 async function scan(){
   const limit=$("limit").value||30;
-  $("btn-scan").disabled=true;
-  $("status").textContent="Skanowanie…";
+  const btn = $("btn-scan"); if(btn) btn.disabled=true;
+  setText("status", "Skanowanie…");
   try{
     const r=await fetch("/api/hunt?limit="+encodeURIComponent(limit));
     const data=await r.json();
     if(!r.ok){ throw new Error(data.error||data.message||("HTTP "+r.status)); }
     render(data);
-    $("status").textContent="OK · "+(data.timestamp||"")+" · cache="+(data.hunter&&data.cache|| data.cache||"live");
+    setText("status", "OK · "+(data.timestamp||"")+" · cache="+(data.hunter&&data.cache|| data.cache||"live"));
   }catch(e){
-    $("status").textContent="Błąd: "+e.message;
+    setText("status", "Błąd: "+e.message);
     tbody.innerHTML=`<tr><td colspan="9" class="error">${esc(e.message)}</td></tr>`;
   }finally{
-    $("btn-scan").disabled=false;
+    if(btn) btn.disabled=false;
   }
 }
-$("btn-scan").addEventListener("click", scan);
+if($("btn-scan")) $("btn-scan").addEventListener("click", scan);
 
 // Auto-scan on load
 scan();
