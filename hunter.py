@@ -1093,7 +1093,7 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
         )
 
     candidates.sort(key=rank_key, reverse=True)
-    selected = candidates[: max(1, min(int(limit), 20))]
+    selected = candidates[: max(1, min(int(limit), 30))]
 
     status = "success" if selected else "empty"
     return {
@@ -1134,7 +1134,7 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
 
 
 async def scan_latest(chain_id=None, limit: int = 12) -> dict[str, Any]:
-    safe_limit = max(1, min(int(limit or 12), 20))
+    safe_limit = max(1, min(int(limit or 12), 30))
     now = time.monotonic()
     cached = _SCAN_CACHE.get("global")
     if cached and now - cached[0] <= _SCAN_TTL:

@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.0 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.3 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -146,12 +146,13 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 </div>
 
 <div class="controls">
-  <button class="primary" id="btn-scan">Skanuj teraz</button>
+  <button class="primary" id="btn-scan" data-i18n="scan">Skanuj teraz</button>
+  <button id="btn-lang" style="padding:8px 12px;font-size:12px">EN</button>
   <select id="limit">
-    <option value="8">8 wyników</option>
-    <option value="12" selected>12 wyników</option>
-    <option value="16">16 wyników</option>
-    <option value="20">20 wyników</option>
+    <option value="10">10</option>
+    <option value="15">15</option>
+    <option value="20">20</option>
+    <option value="30" selected>30</option>
   </select>
   <span class="status" id="status">Gotowy</span>
 </div>
@@ -289,10 +290,46 @@ function render(data){
   }).join("");
 }
 
+
+const i18n = {
+  pl: {
+    scan: "Skanuj teraz",
+    status_ready: "Gotowy",
+    status_scanning: "Skanowanie…",
+    placeholder: "Kliknij „Skanuj teraz”, aby pobrać dane na żywo.",
+    ref_loading: "Ładowanie profilu referencyjnego…",
+    results: "wyników"
+  },
+  en: {
+    scan: "Scan now",
+    status_ready: "Ready",
+    status_scanning: "Scanning…",
+    placeholder: "Click “Scan now” to fetch live data.",
+    ref_loading: "Loading reference profile…",
+    results: "results"
+  }
+};
+let lang = localStorage.getItem("phantom-lang") || "pl";
+function t(key){ return (i18n[lang]||i18n.pl)[key] || key; }
+function applyLang(){
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const k = el.getAttribute("data-i18n");
+    if(t(k)) el.textContent = t(k);
+  });
+  $("btn-lang").textContent = lang === "pl" ? "EN" : "PL";
+  document.documentElement.lang = lang;
+}
+$("btn-lang").addEventListener("click", () => {
+  lang = lang === "pl" ? "en" : "pl";
+  localStorage.setItem("phantom-lang", lang);
+  applyLang();
+});
+applyLang();
+
 async function scan(){
-  const limit=$("limit").value||12;
+  const limit=$("limit").value||30;
   $("btn-scan").disabled=true;
-  $("status").textContent="Skanowanie żywych API…";
+  $("status").textContent="Skanowanie…";
   try{
     const r=await fetch("/api/hunt?limit="+encodeURIComponent(limit));
     const data=await r.json();
@@ -407,7 +444,7 @@ async def dispatch(path: str, query: str):
             limit = int((params.get("limit") or ["12"])[0])
         except ValueError:
             limit = 12
-        limit = max(1, min(limit, 20))
+        limit = max(1, min(limit, 30))
         scan = await scan_latest(limit=limit)
         tokens = scan.get("tokens") or []
         results = []
