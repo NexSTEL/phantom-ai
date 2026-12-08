@@ -421,6 +421,7 @@ def _market_score(row: dict, graduated: bool) -> tuple[float, list[str], list[st
     else:
         missing.append("swaps_24h")
 
+    age_h = _num(_first(row, "age_hours"))
     if change is not None:
         if 3 <= change <= 40:
             score += 10
@@ -430,6 +431,10 @@ def _market_score(row: dict, graduated: bool) -> tuple[float, list[str], list[st
             score += 2
         elif change > 120 or change < -20:
             score -= 10
+        # Recovery pattern: graduated, not brand new, positive move with volume
+        if age_h is not None and 6 <= age_h <= 168 and change > 5 and vol is not None and vol > 15000:
+            score += 8
+            evidence.append("Post-graduation recovery momentum")
     else:
         missing.append("price_change_24h")
 
@@ -685,10 +690,10 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
     total = market_score
     if proj["project_data_available"] and proj["project_score"] is not None:
         total = round(
-            market_score * 0.48
-            + (proj["project_score"] or 0) * 0.28
-            + (proj["narrative_score"] or 0) * 0.14
-            + min(100, (_num(proj.get("reply_count")) or 0) * 0.4) * 0.10
+            market_score * 0.42
+            + (proj["project_score"] or 0) * 0.22
+            + (proj["narrative_score"] or 0) * 0.22
+            + min(100, (_num(proj.get("reply_count")) or 0) * 0.5) * 0.14
         )
     total = max(0, min(100, total))
 
@@ -1055,10 +1060,10 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
                 min(
                     100,
                     round(
-                        ms * 0.48
-                        + proj_score * 0.28
-                        + (narr or 0) * 0.14
-                        + min(100, (_num(c.get("reply_count")) or 0) * 0.4) * 0.10
+                        ms * 0.42
+                        + proj_score * 0.22
+                        + (narr or 0) * 0.22
+                        + min(100, (_num(c.get("reply_count")) or 0) * 0.5) * 0.14
                     ),
                 ),
             )

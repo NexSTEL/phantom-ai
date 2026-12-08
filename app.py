@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.3 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.4 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -91,7 +91,12 @@ details.rowdetail summary{cursor:pointer;color:var(--cyan);font-size:12px;list-s
 .detailbox{margin-top:8px;padding:12px;border-radius:10px;background:#0a101c;border:1px solid var(--line);display:grid;gap:10px;grid-template-columns:1fr 1fr}
 .detailbox h4{margin:0 0 4px;font-size:12px;color:var(--cyan);text-transform:uppercase;letter-spacing:.06em}
 .detailbox p,.detailbox li{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+.howto{margin:16px 0}
+.howto-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:10px}
+.howto b{color:var(--cyan);font-size:13px}
+.howto p{color:var(--muted);font-size:12.5px;margin:4px 0 0;line-height:1.45}
 .note{color:var(--muted);font-size:12px;line-height:1.55;margin-top:16px}
+@media(max-width:760px){.howto-grid{grid-template-columns:1fr}}
 .error{color:var(--red)}
 a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 .refbox{margin:14px 0;padding:14px 16px;border-radius:14px;border:1px solid #2a3f5c;background:linear-gradient(135deg,#101b2d,#0c1524)}
@@ -139,11 +144,24 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
   <div class="agent"><b>OVERMIND</b><small>Niezależna ocena potencjału projektu i narracji na podstawie metadanych. Nie kasuje ostrzeżeń SENTINEL.</small></div>
 </section>
 
-<div class="refbox" id="refbox">
-  <div class="label">Token referencyjny (tylko porównanie cech)</div>
-  <div style="margin-top:6px"><b id="ref-sym">…</b> <span class="mono" id="ref-mint"></span></div>
-  <div class="sub" id="ref-meta" style="margin-top:6px">Ładowanie profilu referencyjnego…</div>
-</div>
+<section class="howto panel">
+  <div class="label" data-i18n="howto_title">Jak to działa</div>
+  <div class="howto-grid">
+    <div>
+      <b data-i18n="h1">1. Skan</b>
+      <p data-i18n="h1d">HUNTER pobiera tokeny Solana, które zakończyły bonding curve na Pump.fun i są już na PumpSwap. Szuka w kilku źródłach, deduplikuje i sortuje od najwyższego potencjału.</p>
+    </div>
+    <div>
+      <b data-i18n="h2">2. Ocena</b>
+      <p data-i18n="h2d">SENTINEL ocenia ryzyko rynkowe (płynność, wolumen, flow). OVERMIND ocenia projekt i narrację na podstawie dostępnych metadanych. Oceny są niezależne.</p>
+    </div>
+    <div>
+      <b data-i18n="h3">3. Ranking</b>
+      <p data-i18n="h3d">Lista jest zawsze posortowana od najbardziej obiecujących (wyższy HUNTER score). Kliknij „rozwiń”, żeby zobaczyć szczegóły, horyzonty czasowe i linki.</p>
+    </div>
+  </div>
+  <p class="note" style="margin-top:10px" data-i18n="disclaimer">To heurystyki, nie rekomendacje inwestycyjne. Brakujące dane są oznaczane jako niedostępne.</p>
+</section>
 
 <div class="controls">
   <button class="primary" id="btn-scan" data-i18n="scan">Skanuj teraz</button>
@@ -298,7 +316,15 @@ const i18n = {
     status_scanning: "Skanowanie…",
     placeholder: "Kliknij „Skanuj teraz”, aby pobrać dane na żywo.",
     ref_loading: "Ładowanie profilu referencyjnego…",
-    results: "wyników"
+    results: "wyników",
+    howto_title: "Jak to działa",
+    h1: "1. Skan",
+    h1d: "HUNTER pobiera tokeny Solana, które zakończyły bonding curve na Pump.fun i są już na PumpSwap. Szuka w kilku źródłach, deduplikuje i sortuje od najwyższego potencjału.",
+    h2: "2. Ocena",
+    h2d: "SENTINEL ocenia ryzyko rynkowe (płynność, wolumen, flow). OVERMIND ocenia projekt i narrację na podstawie dostępnych metadanych. Oceny są niezależne.",
+    h3: "3. Ranking",
+    h3d: "Lista jest zawsze posortowana od najbardziej obiecujących (wyższy HUNTER score). Kliknij „rozwiń”, żeby zobaczyć szczegóły, horyzonty czasowe i linki.",
+    disclaimer: "To heurystyki, nie rekomendacje inwestycyjne. Brakujące dane są oznaczane jako niedostępne."
   },
   en: {
     scan: "Scan now",
@@ -306,7 +332,15 @@ const i18n = {
     status_scanning: "Scanning…",
     placeholder: "Click “Scan now” to fetch live data.",
     ref_loading: "Loading reference profile…",
-    results: "results"
+    results: "results",
+    howto_title: "How it works",
+    h1: "1. Scan",
+    h1d: "HUNTER fetches Solana tokens that finished the Pump.fun bonding curve and are already on PumpSwap. It checks multiple sources, deduplicates and ranks by potential.",
+    h2: "2. Analysis",
+    h2d: "SENTINEL scores market risk (liquidity, volume, flow). OVERMIND scores the project and narrative from available metadata. The two are independent.",
+    h3: "3. Ranking",
+    h3d: "The list is always sorted from most promising (highest HUNTER score). Expand a row for details, time horizons and links.",
+    disclaimer: "These are heuristics, not investment advice. Missing data is marked as unavailable."
   }
 };
 let lang = localStorage.getItem("phantom-lang") || "pl";
@@ -345,25 +379,7 @@ async function scan(){
 }
 $("btn-scan").addEventListener("click", scan);
 
-async function loadReference(){
-  try{
-    const r = await fetch("/api/reference");
-    const data = await r.json();
-    const ref = data.reference || {};
-    $("ref-sym").textContent = ref.available ? (ref.symbol || "REF") : "REF (niedostępny)";
-    $("ref-mint").textContent = ref.mint || "";
-    if(ref.available){
-      $("ref-meta").textContent = `Źródło: ${ref.source||"—"} · MC ${money(ref.market_cap_usd)} · Liq ${money(ref.liquidity_usd)} · Vol24h ${money(ref.volume_24h_usd)}`;
-    }else{
-      $("ref-meta").textContent = ref.error || "Profil referencyjny niedostępny (np. rate limit DexScreener). Skan HUNTER i tak działa na Pump.fun.";
-    }
-  }catch(e){
-    $("ref-meta").textContent = "Nie udało się pobrać referencji: " + e.message;
-  }
-}
-
-// Auto-load reference + first scan so mobile users see data without an extra tap.
-loadReference();
+// Auto-scan on load
 scan();
 </script>
 </body>
