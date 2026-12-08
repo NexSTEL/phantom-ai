@@ -19,10 +19,9 @@ _KV_PREFIX = "phantom-ai:v1:"
 
 # Gecko-style aliases accepted by the existing PHANTOM API are mapped to DexPaprika IDs.
 NETWORKS = {
-    "eth": "ethereum", "ethereum": "ethereum", "bsc": "bsc", "bnb": "bsc",
-    "polygon_pos": "polygon", "polygon": "polygon", "arbitrum": "arbitrum",
-    "optimism": "optimism", "base": "base", "sol": "solana", "solana": "solana",
-    "avalanche": "avalanche", "avax": "avalanche", "fantom": "fantom",
+    "eth": "ethereum", "ethereum": "ethereum",
+    "bsc": "bsc", "bnb": "bsc", "bnb chain": "bsc",
+    "sol": "solana", "solana": "solana",
 }
 
 def configure_kv(namespace, api_key=None):
@@ -83,7 +82,6 @@ def _pick(d, *keys):
     return None
 
 def _normalize_pool(pool: dict, network: str, target: str | None = None):
-    # DexPaprika pool responses expose token0/token1 or tokens depending on endpoint version.
     tokens = pool.get("tokens") or []
     t0 = pool.get("token0") or (tokens[0] if len(tokens)>0 else {})
     t1 = pool.get("token1") or (tokens[1] if len(tokens)>1 else {})
@@ -93,17 +91,22 @@ def _normalize_pool(pool: dict, network: str, target: str | None = None):
     a0 = str(_pick(t0,"address","id") or "")
     a1 = str(_pick(t1,"address","id") or "")
     base, quote_t = t0, t1
-    if target_l and a1.lower() == target_l and a0.lower() != target_l: base, quote_t = t1, t0
+    if target_l and a1.lower() == target_l and a0.lower() != target_l:
+        base, quote_t = t1, t0
     address = _pick(pool,"id","address","pool_address")
     price = _pick(pool,"price_usd","token_price_usd")
     volume = _pick(pool,"volume_usd_24h","volume_24h_usd","volume_usd")
     liquidity = _pick(pool,"liquidity_usd","tvl_usd","reserve_usd")
+    change = _pick(pool,"price_change_percentage_24h","price_change_24h","price_change")
     return {
         "chainId": network, "dexId": _pick(pool,"dex_id","dex_name","dex"),
-        "pairAddress": address, "baseToken": {"address":_pick(base,"address","id"),"name":base.get("name"),"symbol":base.get("symbol")},
-        "quoteToken": {"address":_pick(quote_t,"address","id"),"name":quote_t.get("name"),"symbol":quote_t.get("symbol")},
+        "pairAddress": address,
+        "baseToken": {"address":_pick(base,"address","id"),"name":base.get("name"),
+                      "symbol":base.get("symbol"),"has_image":base.get("has_image")},
+        "quoteToken": {"address":_pick(quote_t,"address","id"),"name":quote_t.get("name"),
+                       "symbol":quote_t.get("symbol"),"has_image":quote_t.get("has_image")},
         "priceUsd": price, "liquidity":{"usd":liquidity}, "volume":{"h24":volume},
-        "priceChange":{"h24":_pick(pool,"price_change_24h","price_change_percentage_24h")},
+        "priceChange":{"h24":change},
         "pairCreatedAt":_pick(pool,"created_at","pool_created_at"),
         "url":f"https://dexpaprika.com/{network}/pool/{address}" if address else None,
         "source":"DexPaprika"
@@ -112,7 +115,7 @@ def _normalize_pool(pool: dict, network: str, target: str | None = None):
 def _pool_rows(payload):
     if isinstance(payload,list): return payload
     if isinstance(payload,dict):
-        for k in ("pools","data","items","results"):
+        for k in ("results","pools","data","items"):
             if isinstance(payload.get(k),list): return payload[k]
     return []
 
@@ -175,7 +178,8 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
     if cached and now-cached[0] <= _TOKEN_TTL: return cached[1]
     persisted=await _kv_get(f"token:{network}:{address.lower()}")
     if isinstance(persisted,dict) and isinstance(persisted.get("pairs"),list): return persisted["pairs"]
-    url=f"{API}/networks/{quote(network,safe='_-')}/tokens/{quote(address,safe='')}/pools"
+    url=(f"{API}/networks/{quote(network,safe='_-')}/pools/search"
+         f"?token_address={quote(address,safe='')}&limit=100")
     status,payload,retry=await _fetch_json(url)
     if status==429: raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))
     if status<200 or status>=300: raise RuntimeError(f"DexPaprika HTTP {status}")
