@@ -369,8 +369,8 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
     return []
 
 
-async def scan_latest(chain_id: str | None = None, limit: int = 3):
-    safe_limit = max(1, min(int(limit), 3))
+async def scan_latest(chain_id: str | None = None, limit: int = 10):
+    safe_limit = max(1, min(int(limit), 10))
     network = (chain_id or "eth").strip().lower()
     now = time.monotonic()
     cached = _SCAN_CACHE.get(network)
