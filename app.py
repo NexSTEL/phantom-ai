@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.9 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.1.0 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -47,13 +47,14 @@ HTML = r"""<!doctype html>
 <style>
 :root{
   color-scheme:dark;
-  --bg:#000a00;--panel:#001400;--panel2:#001a00;--line:#003300;
-  --green:#00ff41;--green-dim:#008f11;
+  --bg:#000000;--panel:#001100;--panel2:#001800;--line:#003300;
+  --green:#00ff41;--green-dim:#00aa22;
+  --text:#00ff41;--muted:#008f11;
   --muted:#8b9bb4;--text:#e8eef9;--cyan:#4fd6e8;--green:#3ecf8e;
   --amber:#f0b429;--red:#f07178;--purple:#a78bfa;
 }
 *{box-sizing:border-box}
-body{margin:0;background:radial-gradient(ellipse at 10% -10%,#1a2d4a 0,transparent 45%),var(--bg);color:var(--text);font:14.5px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#00ff41;background:#000;margin:0;background:radial-gradient(ellipse at 10% -10%,#1a2d4a 0,transparent 45%),var(--bg);color:var(--text);font:14.5px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{max-width:1280px;margin:0 auto;padding:20px 18px 48px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px}
 .brandline{display:flex;gap:12px;align-items:center}
@@ -238,20 +239,12 @@ function horizonsHtml(h){
   </div>`;
 }
 
-function sparkline(change){
-  // Simple SVG sparkline based on 24h change as visual cue
-  const c = Number(change)||0;
-  const pts = [];
-  for(let i=0;i<12;i++){
-    const x = i*10;
-    const noise = Math.sin(i*0.8)*8;
-    const trend = (c/10) * (i-6);
-    const y = 30 - trend - noise;
-    pts.push(`${x},${Math.max(5,Math.min(55,y))}`);
-  }
-  return `<svg viewBox="0 0 110 60" width="160" height="70" style="display:block;margin:6px 0">
-    <polyline fill="none" stroke="#00ff41" stroke-width="2" points="${pts.join(' ')}"/>
-  </svg>`;
+function liveChart(addr){
+  if(!addr) return "";
+  const url = `https://dexscreener.com/solana/${addr}?embed=1&theme=dark&trades=0&info=0`;
+  return `<div style="margin:8px 0">
+    <iframe src="${url}" style="width:100%;height:320px;border:1px solid #003300;border-radius:8px;background:#000" loading="lazy"></iframe>
+  </div>`;
 }
 
 function detailHtml(item){
@@ -280,7 +273,7 @@ function detailHtml(item){
     </div>
     <div>
       <h4>Projekt / narracja</h4>
-      ${sparkline(t.price_change_24h)}
+      ${liveChart(t.address||t.mint)}
       <p>${desc}</p>
       <p class="mono">${t.website?`<a href="${esc(t.website)}" target="_blank" rel="noopener">web</a> · `:""}${t.twitter?`<a href="${esc(t.twitter)}" target="_blank" rel="noopener">x</a> · `:""}${t.telegram?`<a href="${esc(t.telegram)}" target="_blank" rel="noopener">tg</a>`:""}</p>
       <p>Źródło: ${esc(t.source||"")} · ${esc(t.source_detail||"")}</p>
