@@ -1,4 +1,4 @@
-"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.8.
+"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.9.
 Token lookup tries the network-specific GeckoTerminal route first, then its
 GeckoTerminal pool-search route when the first route fails or returns no match.
 HTTP 429 is not retried, to avoid worsening provider rate limits.
@@ -6,13 +6,14 @@ HTTP 429 is not retried, to avoid worsening provider rate limits.
 from __future__ import annotations
 
 from typing import Any
+import json
 from urllib.parse import quote
 import time
 
 GECKO_API = "https://api.geckoterminal.com/api/v2"
 HEADERS = {
     "Accept": "application/json;version=20230302",
-    "User-Agent": "PHANTOM-AI/0.3.8",
+    "User-Agent": "PHANTOM-AI/0.3.9",
 }
 
 # Best-effort per-isolate cache. Cloudflare may run multiple isolates, so this
@@ -27,6 +28,50 @@ _SCAN_CACHE: dict[str, tuple[float, dict]] = {}
 _SCAN_COOLDOWN: dict[str, float] = {}
 _SCAN_CACHE_TTL_SECONDS = 60
 _SCAN_STALE_TTL_SECONDS = 1800
+_KV = None
+_KV_PREFIX = "phantom-ai:v1:"
+
+
+def configure_kv(namespace):
+    """Attach the Cloudflare KV namespace supplied by the Worker binding."""
+    global _KV
+    _KV = namespace
+
+
+async def _kv_get(key: str):
+    if _KV is None:
+        return None
+    try:
+        value = await _KV.get(_KV_PREFIX + key, type="json")
+        return value
+    except Exception:
+        return None
+
+
+async def _kv_put(key: str, value, ttl: int):
+    if _KV is None:
+        return
+    try:
+        await _KV.put(_KV_PREFIX + key, json.dumps(value, separators=(",", ":")),
+                      expiration_ttl=max(60, int(ttl)))
+    except Exception:
+        # KV failures must not break the live GeckoTerminal request path.
+        return
+
+
+async def _read_scan_cache(network: str):
+    value = await _kv_get(f"scan:{network}")
+    if isinstance(value, dict) and isinstance(value.get("data"), dict):
+        return value["data"]
+    cached = _SCAN_CACHE.get(network)
+    return cached[1] if cached else None
+
+
+async def _write_scan_cache(network: str, data: dict):
+    _SCAN_CACHE[network] = (time.monotonic(), data)
+    await _kv_put(f"scan:{network}", {"saved_at": int(time.time()), "data": data},
+                  _SCAN_STALE_TTL_SECONDS)
+
 
 def _number(value: Any) -> float:
     try:
@@ -156,6 +201,16 @@ async def _scan_gecko(network: str, limit: int) -> dict:
         })
         if len(tokens) >= limit:
             break
+    # Persist normalized token/pair results so /api/token can reuse them
+    # across Cloudflare isolates and later requests.
+    for token in tokens:
+        address = token.get("address")
+        if address:
+            pairs = _TOKEN_CACHE.get(f"{network}:{address.lower()}")
+            if pairs:
+                await _kv_put(f"token:{network}:{address.lower()}",
+                              {"saved_at": int(time.time()), "pairs": pairs[1]},
+                              _STALE_TTL_SECONDS)
     return {"agent": "HUNTER", "source": "GeckoTerminal", "network": network,
             "status": "success" if tokens else "empty", "results_count": len(tokens),
             "tokens": tokens}
@@ -189,6 +244,11 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
     cache_key = f"{(chain_id or '*').strip().lower()}:{address.lower()}"
     now = time.monotonic()
     cached = _TOKEN_CACHE.get(cache_key)
+    if cached is None:
+        persisted = await _kv_get(f"token:{(chain_id or '*').strip().lower()}:{address.lower()}")
+        if isinstance(persisted, dict) and isinstance(persisted.get("pairs"), list):
+            _TOKEN_CACHE[cache_key] = (now, persisted["pairs"])
+            cached = _TOKEN_CACHE[cache_key]
     if cached and now - cached[0] <= _CACHE_TTL_SECONDS:
         return cached[1]
 
@@ -211,14 +271,21 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
         if status == 429:
             cooldown = retry_after or 60
             _TOKEN_COOLDOWN[cache_key] = time.monotonic() + cooldown
+            await _kv_put(f"cooldown:token:{cache_key}", {"until": int(time.time()) + cooldown}, cooldown + 60)
             if stale_pairs is not None:
                 return stale_pairs
+            persisted = await _kv_get(f"token:{(chain_id or '*').strip().lower()}:{address.lower()}")
+            if isinstance(persisted, dict) and isinstance(persisted.get("pairs"), list):
+                return persisted["pairs"]
             raise RuntimeError(f"GeckoTerminal HTTP 429; cooldown {cooldown}s")
         if status < 200 or status >= 300:
             raise RuntimeError(f"GeckoTerminal {route_name} HTTP {status}")
         pairs = await _parse_gecko_pairs(payload, address)
         if pairs:
             _TOKEN_CACHE[cache_key] = (time.monotonic(), pairs)
+            await _kv_put(f"token:{(chain_id or '*').strip().lower()}:{address.lower()}",
+                          {"saved_at": int(time.time()), "pairs": pairs},
+                          _STALE_TTL_SECONDS)
             _TOKEN_COOLDOWN.pop(cache_key, None)
             return pairs
         return None
@@ -264,6 +331,11 @@ async def scan_latest(chain_id: str | None = None, limit: int = 3):
     network = (chain_id or "eth").strip().lower()
     now = time.monotonic()
     cached = _SCAN_CACHE.get(network)
+    if cached is None:
+        persisted = await _read_scan_cache(network)
+        if persisted is not None:
+            _SCAN_CACHE[network] = (now, persisted)
+            cached = _SCAN_CACHE[network]
     if cached and now - cached[0] <= _SCAN_CACHE_TTL_SECONDS:
         data = dict(cached[1])
         data["cache"] = "fresh"
@@ -292,7 +364,7 @@ async def scan_latest(chain_id: str | None = None, limit: int = 3):
     try:
         result = await _scan_gecko(network, safe_limit)
         if result.get("status") == "success":
-            _SCAN_CACHE[network] = (time.monotonic(), result)
+            await _write_scan_cache(network, result)
             _SCAN_COOLDOWN.pop(network, None)
             result = dict(result)
             result["cache"] = "live"
@@ -301,6 +373,9 @@ async def scan_latest(chain_id: str | None = None, limit: int = 3):
         message = str(gecko_error) or type(gecko_error).__name__
         if "429" in message:
             _SCAN_COOLDOWN[network] = time.monotonic() + 60
+            await _kv_put(f"cooldown:scan:{network}", {"until": int(time.time()) + 60}, 120)
+            if stale_data is None:
+                stale_data = await _read_scan_cache(network)
             if stale_data is not None:
                 data = dict(stale_data)
                 data["cache"] = "stale"

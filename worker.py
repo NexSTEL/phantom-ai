@@ -1,15 +1,18 @@
-"""Cloudflare Python Worker entry point; no ASGI/FastAPI dependency."""
+"""Cloudflare Python Worker entry point with persistent KV cache."""
 import json
 from urllib.parse import urlparse
 
 from workers import Response, WorkerEntrypoint
 
 from app import dispatch
+from hunter import configure_kv
 
 
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         try:
+            # PHANTOM_CACHE is configured as a Workers KV binding in wrangler.jsonc.
+            configure_kv(self.env.PHANTOM_CACHE)
             parsed = urlparse(request.url)
             if request.method != "GET":
                 return Response(json.dumps({"error": "Method not allowed"}), status=405,
