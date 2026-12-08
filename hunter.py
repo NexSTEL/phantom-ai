@@ -14,6 +14,7 @@ _TOKEN_TTL = 300
 _SCAN_TTL = 60
 _STALE_TTL = 1800
 _KV = None
+_API_KEY = None
 _KV_PREFIX = "phantom-ai:v1:"
 
 # Gecko-style aliases accepted by the existing PHANTOM API are mapped to DexPaprika IDs.
@@ -24,9 +25,10 @@ NETWORKS = {
     "avalanche": "avalanche", "avax": "avalanche", "fantom": "fantom",
 }
 
-def configure_kv(namespace):
-    global _KV
+def configure_kv(namespace, api_key=None):
+    global _KV, _API_KEY
     _KV = namespace
+    _API_KEY = str(api_key).strip() if api_key else None
 
 async def _kv_get(key):
     if _KV is None: return None
@@ -57,11 +59,10 @@ async def kv_diagnostics():
 async def _fetch_json(url):
     from workers import fetch
     headers = dict(HEADERS)
-    # Optional free API key: configure as a Worker secret named DEXPAPRIKA_API_KEY.
-    try:
-        from workers import env
-    except Exception:
-        env = None
+    # DexPaprika expects the raw key as the complete Authorization value.
+    # Do not prepend "Bearer" or any other scheme.
+    if _API_KEY:
+        headers["Authorization"] = _API_KEY
     response = await fetch(url, headers=headers)
     status = int(getattr(response, "status", 0) or 0)
     retry = None
@@ -117,7 +118,7 @@ def _pool_rows(payload):
 
 async def _scan_dexpaprika(network: str, limit: int):
     # Network pool listing is one request; never fan out across pages on the free tier.
-    url = f"{API}/networks/{quote(network,safe='_-')}/pools?limit=100"
+    url = f"{API}/networks/{quote(network,safe='_-')}/pools/search?order_by=volume_usd_24h&sort=desc&limit=100"
     status, payload, retry = await _fetch_json(url)
     if status == 429:
         raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))

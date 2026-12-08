@@ -12,7 +12,7 @@ class Default(WorkerEntrypoint):
     async def fetch(self, request):
         try:
             # PHANTOM_CACHE is configured as a Workers KV binding in wrangler.jsonc.
-            configure_kv(self.env.PHANTOM_CACHE)
+            configure_kv(self.env.PHANTOM_CACHE, getattr(self.env, "DEXPAPRIKA_API_KEY", None))
             parsed = urlparse(request.url)
             if request.method != "GET":
                 return Response(json.dumps({"error": "Method not allowed"}), status=405,

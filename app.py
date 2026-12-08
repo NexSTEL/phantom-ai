@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 def _now():
