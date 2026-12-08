@@ -1,4 +1,4 @@
-"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.10.
+"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.13.
 Token lookup tries the network-specific GeckoTerminal route first, then its
 GeckoTerminal pool-search route when the first route fails or returns no match.
 HTTP 429 is not retried, to avoid worsening provider rate limits.
@@ -13,7 +13,7 @@ import time
 GECKO_API = "https://api.geckoterminal.com/api/v2"
 HEADERS = {
     "Accept": "application/json;version=20230302",
-    "User-Agent": "PHANTOM-AI/0.3.10",
+    "User-Agent": "PHANTOM-AI/0.3.13",
 }
 
 # Best-effort per-isolate cache. Cloudflare may run multiple isolates, so this
@@ -103,7 +103,7 @@ async def kv_diagnostics():
 
 
 async def _read_scan_cache(network: str):
-    value = await _kv_get(f"scan:{network}")
+    value = await _kv_get(f"scan:v2:{network}")
     if isinstance(value, dict) and isinstance(value.get("data"), dict):
         return value["data"]
     cached = _SCAN_CACHE.get(network)
@@ -112,7 +112,7 @@ async def _read_scan_cache(network: str):
 
 async def _write_scan_cache(network: str, data: dict):
     _SCAN_CACHE[network] = (time.monotonic(), data)
-    await _kv_put(f"scan:{network}", {"saved_at": int(time.time()), "data": data},
+    await _kv_put(f"scan:v2:{network}", {"saved_at": int(time.time()), "data": data},
                   _SCAN_STALE_TTL_SECONDS)
 
 
@@ -200,22 +200,30 @@ async def _fetch_json(url: str) -> tuple[int, Any, int | None]:
 
 
 async def _scan_gecko(network: str, limit: int) -> dict:
-    # GeckoTerminal's new_pools endpoint returns a paginated pool list.
-    # Fetch at most three pages (20 pools/page) to find up to 30 unique tokens.
+    # Each GeckoTerminal page contains pools, not unique tokens. Collect unique
+    # base-token addresses across up to three pages (three provider requests).
     tokens, seen = [], set()
+    pages_scanned = 0
+    pools_seen = 0
+
     for page in range(1, 4):
-        url = (f"{GECKO_API}/networks/{quote(network, safe='_ -'.replace(' ', ''))}/new_pools"
+        url = (f"{GECKO_API}/networks/{quote(network, safe='_-')}/new_pools"
                f"?include=base_token%2Cquote_token%2Cdex&page={page}")
-        status, payload, _retry_after = await _fetch_json(url)
+        status, payload, retry_after = await _fetch_json(url)
+        pages_scanned += 1
         if status == 429:
-            raise RuntimeError("GeckoTerminal HTTP 429")
+            raise RuntimeError(
+                f"GeckoTerminal HTTP 429 on page {page}"
+                + (f"; Retry-After {retry_after}s" if retry_after else "")
+            )
         if status < 200 or status >= 300:
-            raise RuntimeError(f"GeckoTerminal HTTP {status}")
+            raise RuntimeError(f"GeckoTerminal HTTP {status} on page {page}")
         if not isinstance(payload, dict):
             raise ValueError("Unexpected GeckoTerminal response")
 
         included = _included_tokens(payload)
         resources = payload.get("data") or []
+        pools_seen += len(resources)
         if not resources:
             break
 
@@ -224,29 +232,28 @@ async def _scan_gecko(network: str, limit: int) -> dict:
                 continue
             pair = normalize_pool(resource, included)
             token = pair.get("baseToken") or {}
-            quote_token = pair.get("quoteToken") or {}
             address = token.get("address")
+            if not address:
+                continue
 
-            # Warm the per-token cache from the already fetched pool data.
-            if address:
-                _TOKEN_CACHE[f"{network}:{address.lower()}"] = (time.monotonic(), [pair])
-            quote_address = quote_token.get("address")
-            if quote_address:
-                quote_pair = normalize_pool(resource, included, quote_address)
-                _TOKEN_CACHE[f"{network}:{quote_address.lower()}"] = (time.monotonic(), [quote_pair])
-
-            key = (pair.get("chainId"), (address or "").lower())
-            if not address or key in seen:
+            key = (pair.get("chainId") or network, address.lower())
+            if key in seen:
                 continue
             seen.add(key)
+
+            # Preserve the normalized pair for /api/token, SENTINEL and OVERMIND.
+            _TOKEN_CACHE[f"{network}:{address.lower()}"] = (time.monotonic(), [pair])
             tokens.append({
-                "chain": pair.get("chainId"), "name": token.get("name"),
-                "symbol": token.get("symbol"), "address": address,
+                "chain": pair.get("chainId") or network,
+                "name": token.get("name"),
+                "symbol": token.get("symbol"),
+                "address": address,
                 "price_usd": pair.get("priceUsd"),
                 "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
                 "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
                 "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
-                "pair_address": pair.get("pairAddress"), "url": pair.get("url"),
+                "pair_address": pair.get("pairAddress"),
+                "url": pair.get("url"),
                 "source": "GeckoTerminal",
             })
             if len(tokens) >= limit:
@@ -254,18 +261,29 @@ async def _scan_gecko(network: str, limit: int) -> dict:
         if len(tokens) >= limit:
             break
 
-    # Persist normalized pair results so /api/token can reuse them across isolates.
     for token in tokens:
         address = token.get("address")
         if address:
             cached = _TOKEN_CACHE.get(f"{network}:{address.lower()}")
             if cached:
-                await _kv_put(f"token:{network}:{address.lower()}",
-                              {"saved_at": int(time.time()), "pairs": cached[1]},
-                              _STALE_TTL_SECONDS)
-    return {"agent": "HUNTER", "source": "GeckoTerminal", "network": network,
-            "status": "success" if tokens else "empty", "results_count": len(tokens),
-            "tokens": tokens}
+                await _kv_put(
+                    f"token:{network}:{address.lower()}",
+                    {"saved_at": int(time.time()), "pairs": cached[1]},
+                    _STALE_TTL_SECONDS,
+                )
+
+    return {
+        "agent": "HUNTER",
+        "source": "GeckoTerminal",
+        "network": network,
+        "status": "success" if tokens else "empty",
+        "results_count": len(tokens),
+        "pages_scanned": pages_scanned,
+        "pools_seen": pools_seen,
+        "unique_tokens_found": len(tokens),
+        "provider_request_count": pages_scanned,
+        "tokens": tokens,
+    }
 
 
 async def _parse_gecko_pairs(payload: Any, token_address: str) -> list[dict]:
