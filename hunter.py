@@ -200,59 +200,68 @@ async def _fetch_json(url: str) -> tuple[int, Any, int | None]:
 
 
 async def _scan_gecko(network: str, limit: int) -> dict:
-    url = (f"{GECKO_API}/networks/{quote(network, safe='_-')}/new_pools"
-           "?include=base_token%2Cquote_token%2Cdex&page=1")
-    status, payload, _retry_after = await _fetch_json(url)
-    if status == 429:
-        raise RuntimeError("GeckoTerminal HTTP 429")
-    if status < 200 or status >= 300:
-        raise RuntimeError(f"GeckoTerminal HTTP {status}")
-    if not isinstance(payload, dict):
-        raise ValueError("Unexpected GeckoTerminal response")
-
-    included = _included_tokens(payload)
+    # GeckoTerminal's new_pools endpoint returns a paginated pool list.
+    # Fetch at most three pages (20 pools/page) to find up to 30 unique tokens.
     tokens, seen = [], set()
-    for resource in (payload.get("data") or [])[:20]:
-        if not isinstance(resource, dict):
-            continue
-        pair = normalize_pool(resource, included)
-        token = pair.get("baseToken") or {}
-        quote_token = pair.get("quoteToken") or {}
-        address = token.get("address")
-        # Warm the same per-token cache used by /api/token from the successful
-        # HUNTER scan. This prevents an immediate second provider request for
-        # a token that HUNTER has just discovered.
-        if address:
-            _TOKEN_CACHE[f"{network}:{address.lower()}"] = (time.monotonic(), [pair])
-        quote_address = quote_token.get("address")
-        if quote_address:
-            quote_pair = normalize_pool(resource, included, quote_address)
-            _TOKEN_CACHE[f"{network}:{quote_address.lower()}"] = (time.monotonic(), [quote_pair])
-        key = (pair.get("chainId"), (address or "").lower())
-        if not address or key in seen:
-            continue
-        seen.add(key)
-        tokens.append({
-            "chain": pair.get("chainId"), "name": token.get("name"),
-            "symbol": token.get("symbol"), "address": address,
-            "price_usd": pair.get("priceUsd"),
-            "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
-            "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
-            "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
-            "pair_address": pair.get("pairAddress"), "url": pair.get("url"),
-            "source": "GeckoTerminal",
-        })
+    for page in range(1, 4):
+        url = (f"{GECKO_API}/networks/{quote(network, safe='_ -'.replace(' ', ''))}/new_pools"
+               f"?include=base_token%2Cquote_token%2Cdex&page={page}")
+        status, payload, _retry_after = await _fetch_json(url)
+        if status == 429:
+            raise RuntimeError("GeckoTerminal HTTP 429")
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"GeckoTerminal HTTP {status}")
+        if not isinstance(payload, dict):
+            raise ValueError("Unexpected GeckoTerminal response")
+
+        included = _included_tokens(payload)
+        resources = payload.get("data") or []
+        if not resources:
+            break
+
+        for resource in resources:
+            if not isinstance(resource, dict):
+                continue
+            pair = normalize_pool(resource, included)
+            token = pair.get("baseToken") or {}
+            quote_token = pair.get("quoteToken") or {}
+            address = token.get("address")
+
+            # Warm the per-token cache from the already fetched pool data.
+            if address:
+                _TOKEN_CACHE[f"{network}:{address.lower()}"] = (time.monotonic(), [pair])
+            quote_address = quote_token.get("address")
+            if quote_address:
+                quote_pair = normalize_pool(resource, included, quote_address)
+                _TOKEN_CACHE[f"{network}:{quote_address.lower()}"] = (time.monotonic(), [quote_pair])
+
+            key = (pair.get("chainId"), (address or "").lower())
+            if not address or key in seen:
+                continue
+            seen.add(key)
+            tokens.append({
+                "chain": pair.get("chainId"), "name": token.get("name"),
+                "symbol": token.get("symbol"), "address": address,
+                "price_usd": pair.get("priceUsd"),
+                "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
+                "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
+                "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
+                "pair_address": pair.get("pairAddress"), "url": pair.get("url"),
+                "source": "GeckoTerminal",
+            })
+            if len(tokens) >= limit:
+                break
         if len(tokens) >= limit:
             break
-    # Persist normalized token/pair results so /api/token can reuse them
-    # across Cloudflare isolates and later requests.
+
+    # Persist normalized pair results so /api/token can reuse them across isolates.
     for token in tokens:
         address = token.get("address")
         if address:
-            pairs = _TOKEN_CACHE.get(f"{network}:{address.lower()}")
-            if pairs:
+            cached = _TOKEN_CACHE.get(f"{network}:{address.lower()}")
+            if cached:
                 await _kv_put(f"token:{network}:{address.lower()}",
-                              {"saved_at": int(time.time()), "pairs": pairs[1]},
+                              {"saved_at": int(time.time()), "pairs": cached[1]},
                               _STALE_TTL_SECONDS)
     return {"agent": "HUNTER", "source": "GeckoTerminal", "network": network,
             "status": "success" if tokens else "empty", "results_count": len(tokens),
@@ -369,8 +378,8 @@ async def get_token_pairs(token_address: str, chain_id: str | None = None):
     return []
 
 
-async def scan_latest(chain_id: str | None = None, limit: int = 10):
-    safe_limit = max(1, min(int(limit), 10))
+async def scan_latest(chain_id: str | None = None, limit: int = 30):
+    safe_limit = max(1, min(int(limit), 30))
     network = (chain_id or "eth").strip().lower()
     now = time.monotonic()
     cached = _SCAN_CACHE.get(network)

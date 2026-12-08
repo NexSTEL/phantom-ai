@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-VERSION = "0.3.11"
+VERSION = "0.3.12"
 
 
 def _now():
@@ -46,11 +46,11 @@ async def dispatch(path: str, query_string: str = ""):
                 "cache": await kv_diagnostics()}, 200
     if path == "/api/hunt":
         try:
-            limit = int((params.get("limit") or ["10"])[0])
+            limit = int((params.get("limit") or ["30"])[0])
         except (TypeError, ValueError):
             return {"error": "limit must be an integer"}, 400
-        if limit < 1 or limit > 10:
-            return {"error": "limit must be between 1 and 10"}, 400
+        if limit < 1 or limit > 30:
+            return {"error": "limit must be between 1 and 30"}, 400
         chain_id = (params.get("chain_id") or [None])[0]
         data = await scan_latest(chain_id=chain_id, limit=limit)
         return {"system": "PHANTOM AI", "agent": "HUNTER", "timestamp": _now(), "data": data}, 200
