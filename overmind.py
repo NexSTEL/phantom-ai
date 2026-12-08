@@ -1,47 +1,44 @@
-
-from sentinel import assess_pair
-
+"""PHANTOM AI OVERMIND: transparent heuristic aggregation."""
+def _num(value):
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 def analyze_pair(pair):
-    """
-    OVERMIND - combines market screening
-    and preliminary risk assessment.
-    """
+    sentinel_risk = 0
+    liquidity = _num((pair.get("liquidity") or {}).get("usd"))
+    volume = _num((pair.get("volume") or {}).get("h24"))
+    change = _num((pair.get("priceChange") or {}).get("h24"))
+    warnings = []
+    if liquidity < 10000:
+        sentinel_risk += 25
+        warnings.append("Liquidity below $10k")
+    elif liquidity < 50000:
+        sentinel_risk += 10
+        warnings.append("Liquidity below $50k")
+    if volume < 1000:
+        sentinel_risk += 20
+        warnings.append("24h volume below $1k")
+    if abs(change) >= 100:
+        sentinel_risk += 25
+        warnings.append("Extreme 24h price movement")
+    elif abs(change) >= 50:
+        sentinel_risk += 15
+        warnings.append("Large 24h price movement")
 
-    risk = assess_pair(pair)
-
-    liquidity = risk["liquidity_usd"]
-    volume = risk["volume_24h_usd"]
-    score = risk["risk_score"]
-
-    if score >= 60:
-        verdict = "AVOID"
-        confidence = "LOW"
-    elif score >= 30:
-        verdict = "WATCH"
+    verdict = "INTERESTING" if sentinel_risk < 25 else "WATCH" if sentinel_risk < 55 else "AVOID"
+    confidence = "LOW"
+    if liquidity >= 50000 and volume >= 10000:
         confidence = "MEDIUM"
-    elif liquidity >= 20000 and volume >= 10000:
-        verdict = "INTERESTING"
-        confidence = "MEDIUM"
-    else:
-        verdict = "WATCH"
-        confidence = "LOW"
-
+    if liquidity >= 250000 and volume >= 50000:
+        confidence = "HIGH"
     return {
-        "agent": "OVERMIND",
-        "verdict": verdict,
-        "confidence": confidence,
-        "risk_score": score,
-        "risk_level": risk["risk_level"],
-        "liquidity_usd": liquidity,
-        "volume_24h_usd": volume,
-        "warnings": risk["warnings"],
-        "explanation": (
-            "Decision based on liquidity, "
-            "volume and preliminary risk screening."
-        ),
-        "notice": (
-            "Not a buy or sell recommendation. "
-            "No guarantee of safety or returns."
-        )
+        "agent":"OVERMIND", "verdict":verdict, "confidence":confidence,
+        "risk_score":min(100,sentinel_risk),
+        "risk_level":"LOW" if sentinel_risk < 25 else "MEDIUM" if sentinel_risk < 55 else "HIGH",
+        "liquidity_usd":liquidity, "volume_24h_usd":volume,
+        "warnings":warnings,
+        "explanation":"Heuristic verdict based on reported liquidity, 24h volume and price movement.",
+        "notice":"Not a buy or sell recommendation. No guarantee of safety or returns."
     }
