@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.6 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.7 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -166,12 +166,6 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 <div class="controls">
   <button class="primary" id="btn-scan" data-i18n="scan">Skanuj teraz</button>
   <button id="btn-lang" style="padding:8px 12px;font-size:12px">EN</button>
-  <select id="limit">
-    <option value="10">10</option>
-    <option value="15">15</option>
-    <option value="20">20</option>
-    <option value="30" selected>30</option>
-  </select>
   <span class="status" id="status">Gotowy</span>
 </div>
 
@@ -299,7 +293,10 @@ function render(data){
     setText("ref-meta", ref.error || "Nie udało się pobrać profilu referencyjnego");
   }
 
-  const rows=data.results||[];
+  const rows=(data.results||[])
+    .map(item => ({...item, _up: upsidePct(item.token||{})}))
+    .filter(item => item._up >= 60)
+    .sort((a,b) => b._up - a._up);
   if(!rows.length){
     tbody.innerHTML = `<tr><td colspan="9" class="error">Brak wyników. ${(data.hunter&&data.hunter.message)|| data.message|| ""}</td></tr>`;
     return;
@@ -312,7 +309,7 @@ function render(data){
     return `<tr>
       <td>${i+1}</td>
       <td><div class="token"><div class="tokenlogo">${img}</div><div><b>${esc(t.symbol||"?")}</b><div class="mono">${esc((t.address||"").slice(0,6))}…${esc((t.address||"").slice(-4))}</div></div></div></td>
-      <td>${tag(t.hunter_category, (t.hunter_score??"—")+" · "+(t.hunter_category||""))}<br><span class="tag" style="background:#14532d;color:#86efac;margin-top:4px">${upsidePct(t)}%</span></td>
+      <td>${tag(t.hunter_category, (t.hunter_score??"—")+" · "+(t.hunter_category||""))}<br><span class="tag" style="background:#14532d;color:#86efac;margin-top:4px">${item._up ?? upsidePct(t)}%</span></td>
       <td>${tag(s.risk_level, (s.risk_level||"—")+" ("+(s.risk_score??"—")+")")}</td>
       <td>${tag(o.verdict, (o.verdict||"—")+" ("+(o.potential_score??"—")+")")}</td>
       <td>${horizonsHtml(t.horizon_scores)}</td>
@@ -376,7 +373,7 @@ if($("btn-lang")) $("btn-lang").addEventListener("click", () => {
 applyLang();
 
 async function scan(){
-  const limit=$("limit").value||30;
+  const limit=30;
   const btn = $("btn-scan"); if(btn) btn.disabled=true;
   setText("status", "Skanowanie…");
   try{
@@ -472,9 +469,9 @@ async def dispatch(path: str, query: str):
 
     if path == "/api/hunt":
         try:
-            limit = int((params.get("limit") or ["12"])[0])
+            limit = int((params.get("limit") or ["30"])[0])
         except ValueError:
-            limit = 12
+            limit = 30
         limit = max(1, min(limit, 30))
         scan = await scan_latest(limit=limit)
         tokens = scan.get("tokens") or []
