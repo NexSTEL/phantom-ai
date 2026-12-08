@@ -119,6 +119,57 @@ def _pool_rows(payload):
             if isinstance(payload.get(k),list): return payload[k]
     return []
 
+
+_STABLE_SYMBOLS = {"USDT","USDC","DAI","BUSD","FDUSD","TUSD","USDE","USDS","USDP","FRAX","LUSD","USDD"}
+_WRAPPED_SYMBOLS = {"WETH","WBTC","WBNB","WSTETH","STETH","CBETH","CBBTC"}
+
+def _hunter_score(pair):
+    """Heuristic discovery score from fields returned by the provider."""
+    token = pair.get("baseToken") or {}
+    symbol = str(token.get("symbol") or "").upper()
+    liquidity = _num((pair.get("liquidity") or {}).get("usd"))
+    volume = _num((pair.get("volume") or {}).get("h24"))
+    change = _num((pair.get("priceChange") or {}).get("h24"))
+    score = 0.0
+    # Prefer pools with enough liquidity to be meaningfully tradable, without
+    # automatically ranking the deepest mega-cap pools first.
+    if liquidity >= 500_000: score += 8
+    elif liquidity >= 100_000: score += 16
+    elif liquidity >= 25_000: score += 22
+    elif liquidity >= 5_000: score += 14
+    elif liquidity >= 1_000: score += 5
+    else: score -= 15
+    # Reward activity relative to pool depth, not just absolute mega-cap volume.
+    ratio = volume / max(liquidity, 1)
+    if ratio >= 1.0: score += 22
+    elif ratio >= 0.35: score += 16
+    elif ratio >= 0.10: score += 10
+    elif volume > 0: score += 4
+    if volume >= 100_000: score += 10
+    elif volume >= 10_000: score += 7
+    elif volume >= 1_000: score += 3
+    # Moderate positive momentum is a discovery signal; extreme moves are
+    # not rewarded further because they can indicate manipulation.
+    if 5 <= change <= 35: score += 16
+    elif 1 <= change < 5: score += 8
+    elif 35 < change <= 80: score += 8
+    elif change > 80: score += 2
+    elif -10 <= change < 0: score += 2
+    elif change < -35: score -= 8
+    # Majors and stablecoins are not banned: they remain eligible, but must
+    # show stronger activity to outrank niche assets.
+    if symbol in _STABLE_SYMBOLS: score -= 35
+    elif symbol in _WRAPPED_SYMBOLS: score -= 12
+    elif symbol in {"BTC","ETH","BNB","SOL"}: score -= 3
+    return max(0, min(100, round(score)))
+
+def _hunter_category(score, liquidity, change):
+    if score >= 65 and change >= 8: return "BREAKOUT"
+    if score >= 52 and liquidity < 500_000: return "EARLY GEM"
+    if score >= 45: return "MOMENTUM"
+    if score >= 25: return "WATCH"
+    return "LOW SIGNAL"
+
 async def _scan_dexpaprika(network: str, limit: int):
     # Network pool listing is one request; never fan out across pages on the free tier.
     url = f"{API}/networks/{quote(network,safe='_-')}/pools/search?order_by=volume_usd_24h&sort=desc&limit=100"
@@ -127,7 +178,7 @@ async def _scan_dexpaprika(network: str, limit: int):
         raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))
     if status < 200 or status >= 300: raise RuntimeError(f"DexPaprika HTTP {status}")
     rows = _pool_rows(payload)
-    tokens, seen = [], set()
+    candidates, seen = [], set()
     for pool in rows:
         if not isinstance(pool,dict): continue
         pair = _normalize_pool(pool,network)
@@ -137,12 +188,21 @@ async def _scan_dexpaprika(network: str, limit: int):
         key = address.lower()
         if key in seen: continue
         seen.add(key)
+        liquidity = _num((pair.get("liquidity") or {}).get("usd"))
+        change = _num((pair.get("priceChange") or {}).get("h24"))
+        score = _hunter_score(pair)
+        candidates.append({"chain":network,"name":token.get("name"),"symbol":token.get("symbol"),"address":address,
+            "price_usd":pair.get("priceUsd"),"liquidity_usd":liquidity,
+            "volume_24h_usd":(pair.get("volume") or {}).get("h24"),"price_change_24h":change,
+            "hunter_score":score,"hunter_category":_hunter_category(score,liquidity,change),
+            "pair_address":pair.get("pairAddress"),"url":pair.get("url"),"source":"DexPaprika",
+            "_pair":pair})
+    candidates.sort(key=lambda x:(x["hunter_score"], _num(x.get("volume_24h_usd"))), reverse=True)
+    tokens = candidates[:limit]
+    for token in tokens:
+        pair = token.pop("_pair")
+        key = token["address"].lower()
         _TOKEN_CACHE[f"{network}:{key}"] = (time.monotonic(), [pair])
-        tokens.append({"chain":network,"name":token.get("name"),"symbol":token.get("symbol"),"address":address,
-            "price_usd":pair.get("priceUsd"),"liquidity_usd":(pair.get("liquidity") or {}).get("usd"),
-            "volume_24h_usd":(pair.get("volume") or {}).get("h24"),"price_change_24h":(pair.get("priceChange") or {}).get("h24"),
-            "pair_address":pair.get("pairAddress"),"url":pair.get("url"),"source":"DexPaprika"})
-        if len(tokens)>=limit: break
     for token in tokens:
         await _kv_put(f"token:{network}:{token['address'].lower()}",{"saved_at":int(time.time()),"pairs":_TOKEN_CACHE[f"{network}:{token['address'].lower()}"][1]},_STALE_TTL)
     return {"agent":"HUNTER","source":"DexPaprika","network":network,"status":"success" if tokens else "empty",
