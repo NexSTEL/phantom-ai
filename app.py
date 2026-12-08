@@ -2,11 +2,11 @@
 from datetime import datetime, timezone
 from urllib.parse import parse_qs
 
-from hunter import get_token_pairs, scan_latest
+from hunter import get_token_pairs, scan_latest, kv_diagnostics
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-VERSION = "0.3.9"
+VERSION = "0.3.10"
 
 
 def _now():
@@ -41,6 +41,9 @@ async def dispatch(path: str, query_string: str = ""):
         return health(), 200
     if path == "/api/agents":
         return agents(), 200
+    if path == "/api/cache/status":
+        return {"system": "PHANTOM AI", "version": VERSION,
+                "cache": await kv_diagnostics()}, 200
     if path == "/api/hunt":
         try:
             limit = int((params.get("limit") or ["3"])[0])

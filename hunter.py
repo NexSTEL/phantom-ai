@@ -1,4 +1,4 @@
-"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.9.
+"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.10.
 Token lookup tries the network-specific GeckoTerminal route first, then its
 GeckoTerminal pool-search route when the first route fails or returns no match.
 HTTP 429 is not retried, to avoid worsening provider rate limits.
@@ -13,7 +13,7 @@ import time
 GECKO_API = "https://api.geckoterminal.com/api/v2"
 HEADERS = {
     "Accept": "application/json;version=20230302",
-    "User-Agent": "PHANTOM-AI/0.3.9",
+    "User-Agent": "PHANTOM-AI/0.3.10",
 }
 
 # Best-effort per-isolate cache. Cloudflare may run multiple isolates, so this
@@ -30,6 +30,8 @@ _SCAN_CACHE_TTL_SECONDS = 60
 _SCAN_STALE_TTL_SECONDS = 1800
 _KV = None
 _KV_PREFIX = "phantom-ai:v1:"
+_KV_LAST_ERROR = None
+_KV_LAST_OK = None
 
 
 def configure_kv(namespace):
@@ -39,24 +41,65 @@ def configure_kv(namespace):
 
 
 async def _kv_get(key: str):
+    global _KV_LAST_ERROR, _KV_LAST_OK
     if _KV is None:
+        _KV_LAST_ERROR = "PHANTOM_CACHE binding is not available"
         return None
+    full_key = _KV_PREFIX + key
     try:
-        value = await _KV.get(_KV_PREFIX + key, type="json")
+        try:
+            value = await _KV.get(full_key, type="json")
+        except TypeError:
+            value = await _KV.get(full_key)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (TypeError, ValueError):
+                pass
+        _KV_LAST_OK = "get"
+        _KV_LAST_ERROR = None
         return value
-    except Exception:
+    except Exception as exc:
+        _KV_LAST_ERROR = f"KV get failed: {type(exc).__name__}: {str(exc)[:160]}"
         return None
 
 
 async def _kv_put(key: str, value, ttl: int):
+    global _KV_LAST_ERROR, _KV_LAST_OK
     if _KV is None:
-        return
+        _KV_LAST_ERROR = "PHANTOM_CACHE binding is not available"
+        return False
     try:
-        await _KV.put(_KV_PREFIX + key, json.dumps(value, separators=(",", ":")),
-                      expiration_ttl=max(60, int(ttl)))
-    except Exception:
-        # KV failures must not break the live GeckoTerminal request path.
-        return
+        await _KV.put(
+            _KV_PREFIX + key,
+            json.dumps(value, separators=(",", ":"), ensure_ascii=False),
+            expiration_ttl=max(60, int(ttl)),
+        )
+        _KV_LAST_OK = "put"
+        _KV_LAST_ERROR = None
+        return True
+    except Exception as exc:
+        _KV_LAST_ERROR = f"KV put failed: {type(exc).__name__}: {str(exc)[:160]}"
+        return False
+
+
+async def kv_diagnostics():
+    """Safe read/write check for the configured KV binding; stores no user data."""
+    if _KV is None:
+        return {"binding": "missing", "read_write": False,
+                "detail": "PHANTOM_CACHE binding is not available"}
+    key = "diagnostics:binding-check"
+    marker = {"ok": True, "checked_at": int(time.time())}
+    wrote = await _kv_put(key, marker, 120)
+    if not wrote:
+        return {"binding": "present", "read_write": False,
+                "detail": _KV_LAST_ERROR or "KV write failed"}
+    read_back = await _kv_get(key)
+    if not isinstance(read_back, dict) or read_back.get("ok") is not True:
+        return {"binding": "present", "read_write": False,
+                "detail": _KV_LAST_ERROR or "KV read-back did not match"}
+    return {"binding": "present", "read_write": True,
+            "detail": "KV write and read-back succeeded"}
 
 
 async def _read_scan_cache(network: str):
