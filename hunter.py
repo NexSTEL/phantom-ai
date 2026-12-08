@@ -5,7 +5,7 @@ import json, time
 from urllib.parse import quote
 
 API = "https://api.dexpaprika.com"
-HEADERS = {"Accept":"application/json","User-Agent":"PHANTOM-AI/0.4.13"}
+HEADERS = {"Accept":"application/json","User-Agent":"PHANTOM-AI/0.4.14"}
 _TOKEN_CACHE = {}
 _SCAN_CACHE = {}
 _TOKEN_TTL = 300
@@ -76,7 +76,7 @@ def _num(v):
 def _rows(payload):
     if isinstance(payload,list): return payload
     if isinstance(payload,dict):
-        for k in ("results","tokens","data","items"):
+        for k in ("results","tokens","coins","data","items"):
             if isinstance(payload.get(k),list): return payload[k]
     return []
 
@@ -248,43 +248,44 @@ def _pump_score(row, graduated):
     return max(0,min(100,score))
 
 async def _scan_tokens(limit=20):
-    # One bounded Pump.fun read: completed coins only (migrated off the bonding curve).
-    # No DexPaprika, no cross-chain sweep, no per-token fan-out.
-    url=f"{PUMP_API}/coins?limit=100&offset=0&sort=created_timestamp&order=DESC&complete=true&includeNsfw=false"
-    candidates=[]; request_count=1; errors=[]
-    status,payload=await _fetch_pump(url)
-    if status<200 or status>=300:
-        errors.append({"stage":"graduated_pumpswap","http_status":status})
-    else:
-        rows=_rows(payload)
-        for row in rows:
+    # Bounded Pump.fun discovery via its public board feeds.
+    # Pull movers and newest listings, then keep only migrated (complete) coins.
+    candidates=[]; request_count=0; errors=[]
+    urls = [
+      f"{PUMP_API}/coins/boards/movers?limit=100&offset=0&includeNsfw=false",
+      f"{PUMP_API}/coins/boards/new?limit=100&offset=0&includeNsfw=false",
+    ]
+    for stage,url in (("movers",urls[0]),("new",urls[1])):
+        status,payload=await _fetch_pump(url); request_count+=1
+        if status<200 or status>=300:
+            errors.append({"stage":stage,"http_status":status})
+            continue
+        for row in _rows(payload):
             if not isinstance(row,dict): continue
-            address=_first(row,"mint","address","id")
+            address=_first(row,"mint","coinMint","address","id")
             if not address: continue
-            symbol=str(_first(row,"symbol") or "").upper()
+            # Pump.fun board feeds expose complete=true after bonding-curve migration.
+            complete=_first(row,"complete","is_complete","graduated")
+            if complete is not True and str(complete).lower() not in ("true","1","yes"): continue
+            symbol=str(_first(row,"symbol","ticker") or "").upper()
             if not symbol or symbol in STABLE or symbol in WRAPPED_NATIVE: continue
-            graduated=bool(row.get("complete", True))
-            if not graduated: continue
-            progress=_num(_first(row,"bonding_curve_progress","progress"))
-            if progress>1: progress/=100
             mc=_first(row,"usd_market_cap","market_cap_usd","market_cap")
             price=_first(row,"price_usd","price")
             item={"chain":"solana","address":address,"symbol":symbol,
               "name":_first(row,"name") or symbol,"price_usd":price,
-              "liquidity_usd":_first(row,"liquidity_usd"),
-              "volume_24h_usd":_first(row,"volume_24h_usd","volume_24h"),
+              "liquidity_usd":_first(row,"liquidity_usd","liquidity"),
+              "volume_24h_usd":_first(row,"volume_24h_usd","volume_24h","volume"),
               "price_change_24h":_first(row,"price_change_24h","price_change_percentage_24h"),
-              "txns_24h":_first(row,"txns_24h","trade_count"),
+              "txns_24h":_first(row,"txns_24h","trade_count","num_txns"),
               "fdv_usd":mc,"market_cap_usd":mc,
-              "graduated":graduated,"bonding_curve_progress":round(progress*100,1),
-              "stage":"PUMPSWAP" if graduated else "BONDING CURVE",
-              "source":"Pump.fun","url":f"https://pump.fun/coin/{address}"}
-            item["hunter_score"]=_pump_score(row,graduated)
+              "graduated":True,"bonding_curve_progress":100.0,
+              "stage":"PUMPSWAP","source":"Pump.fun",
+              "url":f"https://pump.fun/coin/{address}"}
+            item["hunter_score"]=_pump_score(row,True)
             item["hunter_category"]=_category(item["hunter_score"],_num(item.get("price_change_24h")),_num(item.get("liquidity_usd")))
             candidates.append(item)
     unique={}
-    for item in candidates:
-        unique[item["address"]]=item
+    for item in candidates: unique[item["address"]]=item
     candidates=list(unique.values())
     candidates.sort(key=lambda t:(t["hunter_score"],_num(t.get("volume_24h_usd")),_num(t.get("market_cap_usd"))),reverse=True)
     selected=candidates[:max(1,min(int(limit),20))]
@@ -292,10 +293,9 @@ async def _scan_tokens(limit=20):
     return {"agent":"HUNTER","source":"Pump.fun","network":"solana",
       "status":status,"results_count":len(selected),"selected_token_count":len(selected),
       "unique_candidates":len(candidates),"provider_request_count":request_count,
-      "stage_counts":{"bonding_curve":sum(not x["graduated"] for x in candidates),
-                      "graduated_pumpswap":sum(x["graduated"] for x in candidates)},
+      "stage_counts":{"bonding_curve":0,"graduated_pumpswap":len(candidates)},
       "network_errors":errors,"tokens":selected,
-      "selection_method":"Two bounded Pump.fun feeds (new bonding-curve launches and completed/migrated coins), deduplicated and ranked by available launch metrics. Missing volume/holder data is not invented."}
+      "selection_method":"Two bounded Pump.fun board feeds (movers and newest), deduplicated; only complete=true migrated PumpSwap tokens are ranked."}
 
 async def scan_latest(chain_id=None,limit=20):
     safe_limit=max(1,min(int(limit),20))

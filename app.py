@@ -5,7 +5,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics
 from sentinel import assess_pair
 from overmind import analyze_pair
 
-VERSION = "0.4.13 PUMP.FUN GRADUATED HUNTER"
+VERSION = "0.4.14 PUMP.FUN GRADUATED HUNTER"
 ALLOWED = {"eth":"ethereum","ethereum":"ethereum","bsc":"bsc","bnb":"bsc","sol":"solana","solana":"solana"}
 
 HTML = r"""<!doctype html>
@@ -48,7 +48,7 @@ details{border:1px solid var(--line);background:#0e1727;border-radius:14px;paddi
 </section>
 <section class="panel">
 <div class="top"><div><b data-i18n="scanner">Market scanner</b><div class="sub" data-i18n="scannersub">Scan migrated Pump.fun coins and rank the strongest opportunities.</div></div>
-<div class="controls"><span class="pill" aria-label="Fixed scan size">30 top tokens · all networks</span>
+<div class="controls"><span class="pill" aria-label="Fixed scan size">20 top tokens · PumpSwap only</span>
 <button class="primary" id="run" data-i18n="run">RUN SCAN</button></div></div>
 <div class="status" id="status" data-i18n="ready">Ready. Run a global scan across all supported networks.</div>
 </section>
