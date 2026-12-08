@@ -307,6 +307,27 @@ async function scan(){
   }
 }
 $("btn-scan").addEventListener("click", scan);
+
+async function loadReference(){
+  try{
+    const r = await fetch("/api/reference");
+    const data = await r.json();
+    const ref = data.reference || {};
+    $("ref-sym").textContent = ref.available ? (ref.symbol || "REF") : "REF (niedostępny)";
+    $("ref-mint").textContent = ref.mint || "";
+    if(ref.available){
+      $("ref-meta").textContent = `Źródło: ${ref.source||"—"} · MC ${money(ref.market_cap_usd)} · Liq ${money(ref.liquidity_usd)} · Vol24h ${money(ref.volume_24h_usd)}`;
+    }else{
+      $("ref-meta").textContent = ref.error || "Profil referencyjny niedostępny (np. rate limit DexScreener). Skan HUNTER i tak działa na Pump.fun.";
+    }
+  }catch(e){
+    $("ref-meta").textContent = "Nie udało się pobrać referencji: " + e.message;
+  }
+}
+
+// Auto-load reference + first scan so mobile users see data without an extra tap.
+loadReference();
+scan();
 </script>
 </body>
 </html>

@@ -808,11 +808,13 @@ async def _enrich_from_dexscreener(mints: list[str]) -> dict[str, dict]:
     result: dict[str, dict] = {}
     if not mints:
         return result
-    # chunk
-    for i in range(0, min(len(mints), 60), 20):
+    # chunk — stop early on rate limit to avoid cascading 429s
+    for i in range(0, min(len(mints), 40), 20):
         chunk = mints[i : i + 20]
         url = f"{DEXSCREENER_API}/latest/dex/tokens/{','.join(chunk)}"
         status, payload = await _fetch_json(url)
+        if status == 429:
+            break
         if status != 200 or not isinstance(payload, dict):
             continue
         for pair in payload.get("pairs") or []:
