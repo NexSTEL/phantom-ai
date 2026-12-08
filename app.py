@@ -238,7 +238,7 @@ function detailHtml(item){
       <p>${desc}</p>
       <p class="mono">${t.website?`<a href="${esc(t.website)}" target="_blank" rel="noopener">web</a> · `:""}${t.twitter?`<a href="${esc(t.twitter)}" target="_blank" rel="noopener">x</a> · `:""}${t.telegram?`<a href="${esc(t.telegram)}" target="_blank" rel="noopener">tg</a>`:""}</p>
       <p>Źródło: ${esc(t.source||"")} · ${esc(t.source_detail||"")}</p>
-      <p><a href="${esc(t.url_dexscreener||('#')}" target="_blank" rel="noopener">DexScreener</a> · <a href="${esc(t.url_pump||('#')}" target="_blank" rel="noopener">Pump.fun</a></p>
+      <p><a href="${esc(t.url_dexscreener||'#')}" target="_blank" rel="noopener">DexScreener</a> · <a href="${esc(t.url_pump||'#')}" target="_blank" rel="noopener">Pump.fun</a></p>
     </div>
     <div>
       <h4>Porównanie z referencją</h4>
