@@ -5,6 +5,8 @@ import json, time
 from urllib.parse import quote
 
 API = "https://api.dexpaprika.com"
+# User-provided benchmark token. This is a reference label only; it receives no score bonus.
+REFERENCE_TOKEN_MINT = "Bv1a7cEj5aRnJQhMw4kRQqAFesMSd5LwcDnUzq52BMmr"
 HEADERS = {"Accept":"application/json","User-Agent":"PHANTOM-AI/0.4.14"}
 _TOKEN_CACHE = {}
 _SCAN_CACHE = {}
@@ -209,76 +211,133 @@ async def _fetch_pump(url):
         return status,None
     return status,await response.json()
 
-def _pump_score(row, graduated):
-    """Rank migrated Pump.fun tokens using only metrics actually present in feed."""
+def _market_score(row, graduated):
+    """Score graduated Pump.fun tokens from fields actually supplied by Pump feeds.
+
+    This is a relative opportunity score, not a calibrated probability. Missing
+    volume/trade fields are treated as unknown, never as positive evidence.
+    """
     mc = _num(_first(row, "usd_market_cap", "market_cap_usd", "market_cap"))
-    sol_res = _num(_first(row, "real_sol_reserves", "virtual_sol_reserves")) / 1_000_000_000
-    vol = _num(_first(row, "volume_24h", "volume_24h_usd", "usd_volume_24h", "volume"))
+    real_sol = _num(_first(row, "real_sol_reserves")) / 1_000_000_000
+    virtual_sol = _num(_first(row, "virtual_sol_reserves")) / 1_000_000_000
+    sol_res = real_sol or virtual_sol
+    vol = _num(_first(row, "volume_24h_usd", "volume_24h", "usd_volume_24h", "volume"))
     tx = _num(_first(row, "txns_24h", "transactions_24h", "trade_count", "num_txns"))
     buys = _num(_first(row, "buy_count_24h", "buys_24h", "buy_count"))
     sells = _num(_first(row, "sell_count_24h", "sells_24h", "sell_count"))
     replies = _num(_first(row, "reply_count", "replies"))
-    change = _num(_first(row, "price_change_24h", "price_change_percentage_24h"))
-
+    change = _num(_first(row, "price_change_24h", "price_change_percentage_24h", "change_24h"))
     created = _num(_first(row, "created_timestamp", "created_at"))
-    if created > 10_000_000_000:
-        created /= 1000
+    if created > 10_000_000_000: created /= 1000
     age_h = max(0, (time.time() - created) / 3600) if created else 0
 
-    score = 0
-    # Prefer established-but-still-small migrated tokens; penalize already huge caps.
-    if 20_000 <= mc <= 150_000: score += 22
-    elif 150_000 < mc <= 500_000: score += 18
-    elif 500_000 < mc <= 1_500_000: score += 12
-    elif 1_500_000 < mc <= 5_000_000: score += 6
-    elif mc > 20_000_000: score -= 15
-    elif mc and mc < 8_000: score -= 8
+    score = 35  # neutral baseline; positive evidence must lift it
+    # Favor small/mid-cap graduates with room to run, without blindly favoring dust.
+    if 25_000 <= mc <= 250_000: score += 15
+    elif 250_000 < mc <= 1_000_000: score += 12
+    elif 1_000_000 < mc <= 3_000_000: score += 7
+    elif mc > 15_000_000: score -= 15
+    elif 0 < mc < 10_000: score -= 12
+    elif mc <= 0: score -= 8
 
-    # Volume relative to cap is more useful than raw volume alone.
+    # Real reserve depth is a useful, if imperfect, liquidity proxy.
+    if real_sol >= 100: score += 12
+    elif real_sol >= 40: score += 9
+    elif real_sol >= 15: score += 5
+    elif real_sol > 0 and real_sol < 8: score -= 12
+    elif not real_sol and virtual_sol >= 30: score += 2
+
+    # Only use turnover if the feed actually provides it.
     if vol > 0 and mc > 0:
         turnover = vol / mc
-        if 0.15 <= turnover <= 1.5: score += 22
-        elif 0.05 <= turnover < 0.15 or 1.5 < turnover <= 3: score += 14
-        elif 0.02 <= turnover < 0.05: score += 7
-        elif turnover > 5: score -= 8  # possible churn / wash activity
+        if 0.08 <= turnover <= 0.8: score += 14
+        elif 0.03 <= turnover < 0.08 or 0.8 < turnover <= 1.8: score += 8
+        elif turnover > 4: score -= 10
+        elif turnover < 0.01: score -= 4
     elif vol > 0:
-        score += 5
+        score += 3
 
-    if tx >= 1000: score += 15
-    elif tx >= 300: score += 12
-    elif tx >= 100: score += 8
-    elif tx >= 30: score += 4
+    if tx >= 500: score += 10
+    elif tx >= 150: score += 7
+    elif tx >= 50: score += 4
+    elif tx > 0: score += 1
 
     if buys + sells > 0:
         buy_ratio = buys / (buys + sells)
-        if 0.55 <= buy_ratio <= 0.75: score += 12
-        elif 0.50 <= buy_ratio < 0.55 or 0.75 < buy_ratio <= 0.85: score += 6
-        elif buy_ratio > 0.90: score -= 5  # unusually one-sided activity
-        elif buy_ratio < 0.45: score -= 10
+        if 0.56 <= buy_ratio <= 0.72: score += 12
+        elif 0.51 <= buy_ratio < 0.56 or 0.72 < buy_ratio <= 0.82: score += 6
+        elif buy_ratio > 0.90: score -= 8
+        elif buy_ratio < 0.45: score -= 12
 
-    # A healthy, moderate price trend beats an already vertical pump.
-    if 3 <= change <= 25: score += 12
-    elif 0 < change < 3: score += 6
-    elif 25 < change <= 60: score += 5
+    # Prefer sustainable positive momentum, penalize exhausted vertical moves.
+    if 5 <= change <= 35: score += 10
+    elif 0 < change < 5: score += 4
+    elif 35 < change <= 70: score += 3
     elif change > 100: score -= 12
-    elif change < -15: score -= 12
+    elif change < -12: score -= 12
 
     if age_h:
-        if 2 <= age_h <= 72: score += 8
-        elif age_h < 2: score += 3
-        elif age_h <= 168: score += 4
-        elif age_h > 720: score -= 8
-
-    # Real SOL reserves are a liquidity proxy; don't invent a USD liquidity value.
-    if sol_res >= 100: score += 8
-    elif sol_res >= 30: score += 6
-    elif sol_res >= 10: score += 3
-    elif sol_res and sol_res < 5: score -= 10
-
+        if 6 <= age_h <= 96: score += 7
+        elif 2 <= age_h < 6: score += 3
+        elif 96 < age_h <= 240: score += 3
+        elif age_h < 2: score -= 2
+        elif age_h > 720: score -= 5
     if replies >= 100: score += 3
-    elif replies >= 20: score += 2
-    if not graduated: score -= 20
+    elif replies >= 25: score += 2
+    if not graduated: score -= 30
     return max(0, min(100, round(score)))
+
+def _project_score(row):
+    """Score only project metadata present in Pump.fun board records.
+
+    This measures information quality/visible project footprint, not truth,
+    team legitimacy, utility, or investment merit. Missing fields are unknown.
+    """
+    description = str(_first(row, "description", "bio", "about") or "").strip()
+    website = _first(row, "website", "website_url")
+    twitter = _first(row, "twitter", "twitter_url", "x")
+    telegram = _first(row, "telegram", "telegram_url")
+    github = _first(row, "github", "github_url")
+    score = 0
+    evidence = []
+    if description:
+        words = len(description.split())
+        if words >= 35: score += 24; evidence.append("Detailed project description")
+        elif words >= 12: score += 16; evidence.append("Project description present")
+        else: score += 7; evidence.append("Short project description")
+    if website:
+        score += 18; evidence.append("Website link provided")
+    if twitter:
+        score += 14; evidence.append("X/Twitter link provided")
+    if telegram:
+        score += 10; evidence.append("Telegram link provided")
+    if github:
+        score += 14; evidence.append("GitHub link provided")
+    # Cap link/description metadata score. Links are presence signals only;
+    # their content is not fetched or verified by this lightweight scan.
+    return min(100, score), evidence, bool(description or website or twitter or telegram or github)
+
+
+def _project_horizon(row):
+    """A descriptive horizon label from available market signals, not a forecast."""
+    mc = _num(_first(row, "usd_market_cap", "market_cap_usd", "market_cap"))
+    change = _num(_first(row, "price_change_24h", "price_change_percentage_24h", "change_24h"))
+    created = _num(_first(row, "created_timestamp", "created_at"))
+    if created > 10_000_000_000: created /= 1000
+    age_h = max(0, (time.time() - created) / 3600) if created else 0
+    if age_h and age_h <= 48 and change >= 5:
+        return "FAST MOMENTUM"
+    if (age_h == 0 or age_h <= 240) and 0 <= change <= 35 and mc <= 3_000_000:
+        return "GROWTH WATCH"
+    return "LONGER TERM WATCH"
+
+
+def _category(score, change, liquidity):
+    if score >= 75: return "BREAKOUT"
+    if score >= 65: return "EARLY GEM"
+    if score >= 50: return "MOMENTUM"
+    if score >= 35: return "WATCH"
+    return "LOW SIGNAL"
 
 async def _scan_tokens(limit=20):
     # Bounded Pump.fun discovery via its public board feeds.
@@ -311,10 +370,28 @@ async def _scan_tokens(limit=20):
               "price_change_24h":_first(row,"price_change_24h","price_change_percentage_24h"),
               "txns_24h":_first(row,"txns_24h","trade_count","num_txns"),
               "fdv_usd":mc,"market_cap_usd":mc,
+              "real_sol_reserves":_first(row,"real_sol_reserves"),"virtual_sol_reserves":_first(row,"virtual_sol_reserves"),
+              "buy_count_24h":_first(row,"buy_count_24h","buys_24h","buy_count"),"sell_count_24h":_first(row,"sell_count_24h","sells_24h","sell_count"),
               "graduated":True,"bonding_curve_progress":100.0,
               "stage":"PUMPSWAP","source":"Pump.fun",
               "url":f"https://pump.fun/coin/{address}"}
-            item["hunter_score"]=_pump_score(row,True)
+            market_score=_market_score(row,True)
+            project_score, project_evidence, project_data_available = _project_score(row)
+            # Project information is weighted only when provider metadata exists.
+            # Missing fields remain UNKNOWN instead of receiving invented points.
+            total_score=round(market_score*0.60 + project_score*0.40) if project_data_available else market_score
+            item["market_score"]=market_score
+            item["project_score"]=project_score if project_data_available else None
+            item["project_data_available"]=project_data_available
+            item["project_evidence"]=project_evidence
+            item["project_description"]=str(_first(row,"description","bio","about") or "")[:500]
+            item["website"]=_first(row,"website","website_url")
+            item["twitter"]=_first(row,"twitter","twitter_url","x")
+            item["telegram"]=_first(row,"telegram","telegram_url")
+            item["github"]=_first(row,"github","github_url")
+            item["horizon"]=_project_horizon(row)
+            item["hunter_score"]=total_score
+            item["reference_example"] = address == REFERENCE_TOKEN_MINT
             item["hunter_category"]=_category(item["hunter_score"],_num(item.get("price_change_24h")),_num(item.get("liquidity_usd")))
             candidates.append(item)
     unique={}
