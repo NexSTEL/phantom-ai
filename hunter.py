@@ -288,34 +288,61 @@ def _market_score(row, graduated):
     return max(0, min(100, round(score)))
 
 def _project_score(row):
-    """Score only project metadata present in Pump.fun board records.
+    """Transparent project + narrative screen from Pump.fun metadata only.
 
-    This measures information quality/visible project footprint, not truth,
-    team legitimacy, utility, or investment merit. Missing fields are unknown.
+    It scores observable evidence (description quality, links, community response
+    and narrative cues). It does not verify claims or infer team legitimacy.
     """
     description = str(_first(row, "description", "bio", "about") or "").strip()
+    lower = description.lower()
     website = _first(row, "website", "website_url")
     twitter = _first(row, "twitter", "twitter_url", "x")
     telegram = _first(row, "telegram", "telegram_url")
     github = _first(row, "github", "github_url")
+    replies = _num(_first(row, "reply_count", "replies"))
+    holders = _num(_first(row, "holder_count", "holders", "num_holders"))
+
     score = 0
     evidence = []
     if description:
         words = len(description.split())
-        if words >= 35: score += 24; evidence.append("Detailed project description")
-        elif words >= 12: score += 16; evidence.append("Project description present")
-        else: score += 7; evidence.append("Short project description")
-    if website:
-        score += 18; evidence.append("Website link provided")
-    if twitter:
-        score += 14; evidence.append("X/Twitter link provided")
-    if telegram:
-        score += 10; evidence.append("Telegram link provided")
-    if github:
-        score += 14; evidence.append("GitHub link provided")
-    # Cap link/description metadata score. Links are presence signals only;
-    # their content is not fetched or verified by this lightweight scan.
-    return min(100, score), evidence, bool(description or website or twitter or telegram or github)
+        if words >= 45: score += 20; evidence.append("Detailed project story")
+        elif words >= 18: score += 14; evidence.append("Project description")
+        else: score += 6; evidence.append("Short description")
+    if website: score += 10; evidence.append("Website listed")
+    if twitter: score += 9; evidence.append("X account listed")
+    if telegram: score += 7; evidence.append("Telegram listed")
+    if github: score += 8; evidence.append("GitHub listed")
+    if replies >= 100: score += 14; evidence.append("Strong reply activity")
+    elif replies >= 30: score += 9; evidence.append("Community replies")
+    elif replies >= 5: score += 4; evidence.append("Some community replies")
+    if holders >= 1000: score += 12; evidence.append("Broad holder base")
+    elif holders >= 250: score += 8; evidence.append("Holder base developing")
+    elif holders >= 50: score += 4; evidence.append("Early holder base")
+
+    # Narrative strength: score coherent story/theme signals, not keyword count alone.
+    narrative_groups = {
+      "identity/meme": ("meme", "community", "mascot", "culture", "movement", "viral"),
+      "mission/utility": ("build", "tool", "platform", "utility", "app", "ecosystem", "solve"),
+      "story/identity": ("story", "lore", "origin", "mission", "vision", "movement"),
+      "distinctive theme": ("ai", "gaming", "game", " DeFi ", "defi", "infra", "creator", "art")
+    }
+    narrative_hits = []
+    padded = " " + lower + " "
+    for label, terms in narrative_groups.items():
+        if any(term in padded for term in terms):
+            narrative_hits.append(label)
+    narrative_score = 0
+    if description:
+        narrative_score += min(25, len(description.split()) // 3)
+        narrative_score += min(30, len(narrative_hits) * 10)
+        if any(c in description for c in ("!", "?", "#")):
+            narrative_score += 3
+        narrative_score = min(100, narrative_score)
+        if narrative_hits: evidence.append("Narrative themes: " + ", ".join(narrative_hits))
+    # No description means narrative is unknown, not zero-quality.
+    available = bool(description or website or twitter or telegram or github or replies or holders)
+    return min(100, score), evidence, available, narrative_score if description else None
 
 
 def _project_horizon(row):
@@ -376,12 +403,13 @@ async def _scan_tokens(limit=20):
               "stage":"PUMPSWAP","source":"Pump.fun",
               "url":f"https://pump.fun/coin/{address}"}
             market_score=_market_score(row,True)
-            project_score, project_evidence, project_data_available = _project_score(row)
-            # Project information is weighted only when provider metadata exists.
-            # Missing fields remain UNKNOWN instead of receiving invented points.
-            total_score=round(market_score*0.60 + project_score*0.40) if project_data_available else market_score
+            project_score, project_evidence, project_data_available, narrative_score = _project_score(row)
+            # Combine observable market strength and project footprint. If project
+            # metadata is absent, do not fabricate a fundamental score.
+            total_score=round(market_score*0.55 + project_score*0.30 + (narrative_score or 0)*0.15) if project_data_available else market_score
             item["market_score"]=market_score
             item["project_score"]=project_score if project_data_available else None
+            item["narrative_score"]=narrative_score
             item["project_data_available"]=project_data_available
             item["project_evidence"]=project_evidence
             item["project_description"]=str(_first(row,"description","bio","about") or "")[:500]
@@ -397,7 +425,7 @@ async def _scan_tokens(limit=20):
     unique={}
     for item in candidates: unique[item["address"]]=item
     candidates=list(unique.values())
-    candidates.sort(key=lambda t:(t["hunter_score"],_num(t.get("volume_24h_usd")),_num(t.get("market_cap_usd"))),reverse=True)
+    candidates.sort(key=lambda t:(t["hunter_score"],_num(t.get("narrative_score")),_num(t.get("market_score")),_num(t.get("volume_24h_usd"))),reverse=True)
     selected=candidates[:max(1,min(int(limit),20))]
     status="success" if selected else ("error" if errors else "empty")
     return {"agent":"HUNTER","source":"Pump.fun","network":"solana",
@@ -405,7 +433,7 @@ async def _scan_tokens(limit=20):
       "unique_candidates":len(candidates),"provider_request_count":request_count,
       "stage_counts":{"bonding_curve":0,"graduated_pumpswap":len(candidates)},
       "network_errors":errors,"tokens":selected,
-      "selection_method":"Two bounded Pump.fun board feeds (movers and newest), deduplicated; only complete=true migrated PumpSwap tokens are ranked."}
+      "selection_method":"Two bounded Pump.fun board feeds (movers and newest), deduplicated; only complete=true migrated PumpSwap tokens are ranked by market strength (55%), observable project footprint (30%) and narrative signals (15%) when metadata exists."}
 
 async def scan_latest(chain_id=None,limit=20):
     safe_limit=max(1,min(int(limit),20))
