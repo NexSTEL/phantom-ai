@@ -1,472 +1,188 @@
-"""GeckoTerminal-only market-data adapter for PHANTOM AI 0.3.13.
-Token lookup tries the network-specific GeckoTerminal route first, then its
-GeckoTerminal pool-search route when the first route fails or returns no match.
-HTTP 429 is not retried, to avoid worsening provider rate limits.
+"""DexPaprika DEX data adapter for PHANTOM AI 0.4.0.
+Uses DexPaprika REST API. No GeckoTerminal or DexScreener fallback.
 """
 from __future__ import annotations
-
 from typing import Any
-import json
+import json, time
 from urllib.parse import quote
-import time
 
-GECKO_API = "https://api.geckoterminal.com/api/v2"
-HEADERS = {
-    "Accept": "application/json;version=20230302",
-    "User-Agent": "PHANTOM-AI/0.3.13",
-}
-
-# Best-effort per-isolate cache. Cloudflare may run multiple isolates, so this
-# reduces repeat calls on warm isolates but is not a substitute for Workers KV.
+API = "https://api.dexpaprika.com"
+HEADERS = {"Accept": "application/json", "User-Agent": "PHANTOM-AI/0.4.0"}
 _TOKEN_CACHE: dict[str, tuple[float, list[dict]]] = {}
-_TOKEN_COOLDOWN: dict[str, float] = {}
-_CACHE_TTL_SECONDS = 300
-_STALE_TTL_SECONDS = 3600
-# Last successful HUNTER scan is reused to avoid repeatedly hitting the
-# public GeckoTerminal endpoint. This cache is per warm Cloudflare isolate.
 _SCAN_CACHE: dict[str, tuple[float, dict]] = {}
-_SCAN_COOLDOWN: dict[str, float] = {}
-_SCAN_CACHE_TTL_SECONDS = 60
-_SCAN_STALE_TTL_SECONDS = 1800
+_TOKEN_TTL = 300
+_SCAN_TTL = 60
+_STALE_TTL = 1800
 _KV = None
 _KV_PREFIX = "phantom-ai:v1:"
-_KV_LAST_ERROR = None
-_KV_LAST_OK = None
 
+# Gecko-style aliases accepted by the existing PHANTOM API are mapped to DexPaprika IDs.
+NETWORKS = {
+    "eth": "ethereum", "ethereum": "ethereum", "bsc": "bsc", "bnb": "bsc",
+    "polygon_pos": "polygon", "polygon": "polygon", "arbitrum": "arbitrum",
+    "optimism": "optimism", "base": "base", "sol": "solana", "solana": "solana",
+    "avalanche": "avalanche", "avax": "avalanche", "fantom": "fantom",
+}
 
 def configure_kv(namespace):
-    """Attach the Cloudflare KV namespace supplied by the Worker binding."""
     global _KV
     _KV = namespace
 
-
-async def _kv_get(key: str):
-    global _KV_LAST_ERROR, _KV_LAST_OK
-    if _KV is None:
-        _KV_LAST_ERROR = "PHANTOM_CACHE binding is not available"
-        return None
-    full_key = _KV_PREFIX + key
+async def _kv_get(key):
+    if _KV is None: return None
     try:
-        try:
-            value = await _KV.get(full_key, type="json")
-        except TypeError:
-            value = await _KV.get(full_key)
+        value = await _KV.get(_KV_PREFIX + key, type="json")
         if isinstance(value, str):
-            try:
-                value = json.loads(value)
-            except (TypeError, ValueError):
-                pass
-        _KV_LAST_OK = "get"
-        _KV_LAST_ERROR = None
+            try: value = json.loads(value)
+            except Exception: pass
         return value
-    except Exception as exc:
-        _KV_LAST_ERROR = f"KV get failed: {type(exc).__name__}: {str(exc)[:160]}"
-        return None
+    except Exception: return None
 
-
-async def _kv_put(key: str, value, ttl: int):
-    global _KV_LAST_ERROR, _KV_LAST_OK
-    if _KV is None:
-        _KV_LAST_ERROR = "PHANTOM_CACHE binding is not available"
-        return False
+async def _kv_put(key, value, ttl=1800):
+    if _KV is None: return False
     try:
-        await _KV.put(
-            _KV_PREFIX + key,
-            json.dumps(value, separators=(",", ":"), ensure_ascii=False),
-            expiration_ttl=max(60, int(ttl)),
-        )
-        _KV_LAST_OK = "put"
-        _KV_LAST_ERROR = None
+        await _KV.put(_KV_PREFIX + key, json.dumps(value, separators=(",", ":"), ensure_ascii=False), expiration_ttl=max(60, int(ttl)))
         return True
-    except Exception as exc:
-        _KV_LAST_ERROR = f"KV put failed: {type(exc).__name__}: {str(exc)[:160]}"
-        return False
-
+    except Exception: return False
 
 async def kv_diagnostics():
-    """Safe read/write check for the configured KV binding; stores no user data."""
-    if _KV is None:
-        return {"binding": "missing", "read_write": False,
-                "detail": "PHANTOM_CACHE binding is not available"}
-    key = "diagnostics:binding-check"
-    marker = {"ok": True, "checked_at": int(time.time())}
-    wrote = await _kv_put(key, marker, 120)
-    if not wrote:
-        return {"binding": "present", "read_write": False,
-                "detail": _KV_LAST_ERROR or "KV write failed"}
-    read_back = await _kv_get(key)
-    if not isinstance(read_back, dict) or read_back.get("ok") is not True:
-        return {"binding": "present", "read_write": False,
-                "detail": _KV_LAST_ERROR or "KV read-back did not match"}
-    return {"binding": "present", "read_write": True,
-            "detail": "KV write and read-back succeeded"}
+    if _KV is None: return {"binding":"missing","read_write":False,"detail":"PHANTOM_CACHE binding is not available"}
+    marker = {"ok":True,"checked_at":int(time.time())}
+    if not await _kv_put("diagnostics:binding-check", marker, 120):
+        return {"binding":"present","read_write":False,"detail":"KV write failed"}
+    back = await _kv_get("diagnostics:binding-check")
+    return {"binding":"present","read_write":isinstance(back,dict) and back.get("ok") is True,
+            "detail":"KV write and read-back succeeded" if isinstance(back,dict) and back.get("ok") is True else "KV read-back failed"}
 
-
-async def _read_scan_cache(network: str):
-    value = await _kv_get(f"scan:v2:{network}")
-    if isinstance(value, dict) and isinstance(value.get("data"), dict):
-        return value["data"]
-    cached = _SCAN_CACHE.get(network)
-    return cached[1] if cached else None
-
-
-async def _write_scan_cache(network: str, data: dict):
-    _SCAN_CACHE[network] = (time.monotonic(), data)
-    await _kv_put(f"scan:v2:{network}", {"saved_at": int(time.time()), "data": data},
-                  _SCAN_STALE_TTL_SECONDS)
-
-
-def _number(value: Any) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _included_tokens(payload: dict) -> dict:
-    result = {}
-    for item in payload.get("included") or []:
-        if not isinstance(item, dict) or item.get("type") != "token":
-            continue
-        attrs = item.get("attributes") or {}
-        result[item.get("id")] = {
-            "address": attrs.get("address"),
-            "name": attrs.get("name"),
-            "symbol": attrs.get("symbol"),
-        }
-    return result
-
-
-def _related_token(pool: dict, key: str, included: dict) -> dict:
-    relation = ((pool.get("relationships") or {}).get(key) or {}).get("data") or {}
-    return included.get(relation.get("id"), {})
-
-
-def normalize_pool(pool: dict, included: dict | None = None,
-                   target_address: str | None = None) -> dict:
-    included = included or {}
-    attrs = pool.get("attributes") or {}
-    base = _related_token(pool, "base_token", included)
-    quote_token = _related_token(pool, "quote_token", included)
-    target = (target_address or "").lower()
-    base_address = (base.get("address") or "").lower()
-    quote_address = (quote_token.get("address") or "").lower()
-
-    # GeckoTerminal reports base-token price by default. If the requested
-    # token is on the quote side, orient the result around that token instead.
-    token, other_token = base, quote_token
-    price = attrs.get("base_token_price_usd")
-    if target and target == quote_address and target != base_address:
-        token, other_token = quote_token, base
-        price = attrs.get("quote_token_price_usd")
-
-    pool_id = pool.get("id") or ""
-    network = pool_id.split("_", 1)[0] if "_" in pool_id else None
-    address = attrs.get("address") or (pool_id.split("_", 1)[1] if "_" in pool_id else None)
-    volume = attrs.get("volume_usd") or {}
-    changes = attrs.get("price_change_percentage") or {}
-    dex = ((pool.get("relationships") or {}).get("dex") or {}).get("data") or {}
-    return {
-        "chainId": network,
-        "dexId": dex.get("id"),
-        "pairAddress": address,
-        "baseToken": token,
-        "quoteToken": other_token,
-        "priceUsd": price,
-        "liquidity": {"usd": attrs.get("reserve_in_usd")},
-        "volume": {"h24": volume.get("h24")},
-        "priceChange": {"h24": changes.get("h24")},
-        "pairCreatedAt": attrs.get("pool_created_at"),
-        "url": f"https://www.geckoterminal.com/{network}/pools/{address}" if network and address else None,
-        "source": "GeckoTerminal",
-    }
-
-
-async def _fetch_json(url: str) -> tuple[int, Any, int | None]:
+async def _fetch_json(url):
     from workers import fetch
-    response = await fetch(url, headers=HEADERS)
-    status = int(getattr(response, "status", 0) or 0)
-    retry_after = None
+    headers = dict(HEADERS)
+    # Optional free API key: configure as a Worker secret named DEXPAPRIKA_API_KEY.
     try:
-        raw_retry = response.headers.get("Retry-After")
-        if raw_retry:
-            retry_after = max(1, min(int(raw_retry), 3600))
-    except (AttributeError, TypeError, ValueError):
-        pass
-    if status < 200 or status >= 300:
-        return status, None, retry_after
-    payload = await response.json()
-    return status, payload, retry_after
+        from workers import env
+    except Exception:
+        env = None
+    response = await fetch(url, headers=headers)
+    status = int(getattr(response, "status", 0) or 0)
+    retry = None
+    try:
+        raw = response.headers.get("Retry-After")
+        if raw: retry = max(1, min(int(raw), 3600))
+    except Exception: pass
+    if status < 200 or status >= 300: return status, None, retry
+    return status, await response.json(), retry
 
+def _num(v):
+    try: return float(v or 0)
+    except (TypeError, ValueError): return 0.0
 
-async def _scan_gecko(network: str, limit: int) -> dict:
-    # Each GeckoTerminal page contains pools, not unique tokens. Collect unique
-    # base-token addresses across up to three pages (three provider requests).
-    tokens, seen = [], set()
-    pages_scanned = 0
-    pools_seen = 0
+def _pick(d, *keys):
+    for k in keys:
+        if d.get(k) is not None: return d.get(k)
+    return None
 
-    for page in range(1, 4):
-        url = (f"{GECKO_API}/networks/{quote(network, safe='_-')}/new_pools"
-               f"?include=base_token%2Cquote_token%2Cdex&page={page}")
-        status, payload, retry_after = await _fetch_json(url)
-        pages_scanned += 1
-        if status == 429:
-            raise RuntimeError(
-                f"GeckoTerminal HTTP 429 on page {page}"
-                + (f"; Retry-After {retry_after}s" if retry_after else "")
-            )
-        if status < 200 or status >= 300:
-            raise RuntimeError(f"GeckoTerminal HTTP {status} on page {page}")
-        if not isinstance(payload, dict):
-            raise ValueError("Unexpected GeckoTerminal response")
-
-        included = _included_tokens(payload)
-        resources = payload.get("data") or []
-        pools_seen += len(resources)
-        if not resources:
-            break
-
-        for resource in resources:
-            if not isinstance(resource, dict):
-                continue
-            pair = normalize_pool(resource, included)
-            token = pair.get("baseToken") or {}
-            address = token.get("address")
-            if not address:
-                continue
-
-            key = (pair.get("chainId") or network, address.lower())
-            if key in seen:
-                continue
-            seen.add(key)
-
-            # Preserve the normalized pair for /api/token, SENTINEL and OVERMIND.
-            _TOKEN_CACHE[f"{network}:{address.lower()}"] = (time.monotonic(), [pair])
-            tokens.append({
-                "chain": pair.get("chainId") or network,
-                "name": token.get("name"),
-                "symbol": token.get("symbol"),
-                "address": address,
-                "price_usd": pair.get("priceUsd"),
-                "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
-                "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
-                "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
-                "pair_address": pair.get("pairAddress"),
-                "url": pair.get("url"),
-                "source": "GeckoTerminal",
-            })
-            if len(tokens) >= limit:
-                break
-        if len(tokens) >= limit:
-            break
-
-    for token in tokens:
-        address = token.get("address")
-        if address:
-            cached = _TOKEN_CACHE.get(f"{network}:{address.lower()}")
-            if cached:
-                await _kv_put(
-                    f"token:{network}:{address.lower()}",
-                    {"saved_at": int(time.time()), "pairs": cached[1]},
-                    _STALE_TTL_SECONDS,
-                )
-
+def _normalize_pool(pool: dict, network: str, target: str | None = None):
+    # DexPaprika pool responses expose token0/token1 or tokens depending on endpoint version.
+    tokens = pool.get("tokens") or []
+    t0 = pool.get("token0") or (tokens[0] if len(tokens)>0 else {})
+    t1 = pool.get("token1") or (tokens[1] if len(tokens)>1 else {})
+    if not isinstance(t0,dict): t0={}
+    if not isinstance(t1,dict): t1={}
+    target_l = (target or "").lower()
+    a0 = str(_pick(t0,"address","id") or "")
+    a1 = str(_pick(t1,"address","id") or "")
+    base, quote_t = t0, t1
+    if target_l and a1.lower() == target_l and a0.lower() != target_l: base, quote_t = t1, t0
+    address = _pick(pool,"id","address","pool_address")
+    price = _pick(pool,"price_usd","token_price_usd")
+    volume = _pick(pool,"volume_usd_24h","volume_24h_usd","volume_usd")
+    liquidity = _pick(pool,"liquidity_usd","tvl_usd","reserve_usd")
     return {
-        "agent": "HUNTER",
-        "source": "GeckoTerminal",
-        "network": network,
-        "status": "success" if tokens else "empty",
-        "results_count": len(tokens),
-        "pages_scanned": pages_scanned,
-        "pools_seen": pools_seen,
-        "unique_tokens_found": len(tokens),
-        "provider_request_count": pages_scanned,
-        "tokens": tokens,
+        "chainId": network, "dexId": _pick(pool,"dex_id","dex_name","dex"),
+        "pairAddress": address, "baseToken": {"address":_pick(base,"address","id"),"name":base.get("name"),"symbol":base.get("symbol")},
+        "quoteToken": {"address":_pick(quote_t,"address","id"),"name":quote_t.get("name"),"symbol":quote_t.get("symbol")},
+        "priceUsd": price, "liquidity":{"usd":liquidity}, "volume":{"h24":volume},
+        "priceChange":{"h24":_pick(pool,"price_change_24h","price_change_percentage_24h")},
+        "pairCreatedAt":_pick(pool,"created_at","pool_created_at"),
+        "url":f"https://dexpaprika.com/{network}/pool/{address}" if address else None,
+        "source":"DexPaprika"
     }
 
-
-async def _parse_gecko_pairs(payload: Any, token_address: str) -> list[dict]:
-    if not isinstance(payload, dict):
-        raise ValueError("GeckoTerminal returned an unexpected response format")
-    included = _included_tokens(payload)
-    target = token_address.lower()
-    pairs = []
-    for resource in (payload.get("data") or [])[:20]:
-        if not isinstance(resource, dict):
-            continue
-        pair = normalize_pool(resource, included, token_address)
-        addresses = {
-            ((pair.get("baseToken") or {}).get("address") or "").lower(),
-            ((pair.get("quoteToken") or {}).get("address") or "").lower(),
-        }
-        if target in addresses:
-            pairs.append(pair)
-    pairs.sort(key=lambda item: _number((item.get("liquidity") or {}).get("usd")), reverse=True)
-    return pairs
-
-
-async def get_token_pairs(token_address: str, chain_id: str | None = None):
-    if not token_address or len(token_address) > 100:
-        raise ValueError("Invalid token address")
-
-    address = token_address.strip()
-    cache_key = f"{(chain_id or '*').strip().lower()}:{address.lower()}"
-    now = time.monotonic()
-    cached = _TOKEN_CACHE.get(cache_key)
-    if cached is None:
-        persisted = await _kv_get(f"token:{(chain_id or '*').strip().lower()}:{address.lower()}")
-        if isinstance(persisted, dict) and isinstance(persisted.get("pairs"), list):
-            _TOKEN_CACHE[cache_key] = (now, persisted["pairs"])
-            cached = _TOKEN_CACHE[cache_key]
-    if cached and now - cached[0] <= _CACHE_TTL_SECONDS:
-        return cached[1]
-
-    stale_pairs = None
-    if cached and now - cached[0] <= _STALE_TTL_SECONDS:
-        stale_pairs = cached[1]
-
-    cooldown_until = _TOKEN_COOLDOWN.get(cache_key, 0.0)
-    if now < cooldown_until:
-        if stale_pairs is not None:
-            return stale_pairs
-        wait = max(1, int(cooldown_until - now))
-        raise RuntimeError(f"GeckoTerminal rate-limit cooldown; retry in about {wait}s")
-
-    include = "include=base_token%2Cquote_token%2Cdex"
-    errors = []
-
-    async def request_and_parse(url: str, route_name: str):
-        status, payload, retry_after = await _fetch_json(url)
-        if status == 429:
-            cooldown = retry_after or 60
-            _TOKEN_COOLDOWN[cache_key] = time.monotonic() + cooldown
-            await _kv_put(f"cooldown:token:{cache_key}", {"until": int(time.time()) + cooldown}, cooldown + 60)
-            if stale_pairs is not None:
-                return stale_pairs
-            persisted = await _kv_get(f"token:{(chain_id or '*').strip().lower()}:{address.lower()}")
-            if isinstance(persisted, dict) and isinstance(persisted.get("pairs"), list):
-                return persisted["pairs"]
-            raise RuntimeError(f"GeckoTerminal HTTP 429; cooldown {cooldown}s")
-        if status < 200 or status >= 300:
-            raise RuntimeError(f"GeckoTerminal {route_name} HTTP {status}")
-        pairs = await _parse_gecko_pairs(payload, address)
-        if pairs:
-            _TOKEN_CACHE[cache_key] = (time.monotonic(), pairs)
-            await _kv_put(f"token:{(chain_id or '*').strip().lower()}:{address.lower()}",
-                          {"saved_at": int(time.time()), "pairs": pairs},
-                          _STALE_TTL_SECONDS)
-            _TOKEN_COOLDOWN.pop(cache_key, None)
-            return pairs
-        return None
-
-    if chain_id:
-        network = quote(chain_id.strip().lower(), safe="_-")
-        encoded_address = quote(address, safe="xX")
-        direct_url = f"{GECKO_API}/networks/{network}/tokens/{encoded_address}/pools?{include}"
-        try:
-            pairs = await request_and_parse(direct_url, "token-pools")
-            if pairs is not None:
-                return pairs
-            errors.append("network token-pools route returned no matching pool")
-        except Exception as exc:
-            message = str(exc) or type(exc).__name__
-            if "429" in message or "cooldown" in message:
-                raise RuntimeError(message) from exc
-            errors.append(message[:160])
-
-    # Only use the alternate GeckoTerminal route for non-429 failures or a
-    # successful empty response. Never send a second request after HTTP 429.
-    search_url = f"{GECKO_API}/search/pools?query={quote(address, safe='')}&{include}"
-    try:
-        pairs = await request_and_parse(search_url, "pool-search")
-        if pairs is not None:
-            return pairs
-        errors.append("pool-search route returned no matching pool")
-    except Exception as exc:
-        message = str(exc) or type(exc).__name__
-        if "429" in message or "cooldown" in message:
-            raise RuntimeError(message) from exc
-        errors.append(message[:160])
-
-    if stale_pairs is not None:
-        return stale_pairs
-    if errors:
-        raise RuntimeError("GeckoTerminal lookup failed: " + " | ".join(errors))
+def _pool_rows(payload):
+    if isinstance(payload,list): return payload
+    if isinstance(payload,dict):
+        for k in ("pools","data","items","results"):
+            if isinstance(payload.get(k),list): return payload[k]
     return []
 
+async def _scan_dexpaprika(network: str, limit: int):
+    # Network pool listing is one request; never fan out across pages on the free tier.
+    url = f"{API}/networks/{quote(network,safe='_-')}/pools?limit=100"
+    status, payload, retry = await _fetch_json(url)
+    if status == 429:
+        raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))
+    if status < 200 or status >= 300: raise RuntimeError(f"DexPaprika HTTP {status}")
+    rows = _pool_rows(payload)
+    tokens, seen = [], set()
+    for pool in rows:
+        if not isinstance(pool,dict): continue
+        pair = _normalize_pool(pool,network)
+        token = pair.get("baseToken") or {}
+        address = token.get("address")
+        if not address: continue
+        key = address.lower()
+        if key in seen: continue
+        seen.add(key)
+        _TOKEN_CACHE[f"{network}:{key}"] = (time.monotonic(), [pair])
+        tokens.append({"chain":network,"name":token.get("name"),"symbol":token.get("symbol"),"address":address,
+            "price_usd":pair.get("priceUsd"),"liquidity_usd":(pair.get("liquidity") or {}).get("usd"),
+            "volume_24h_usd":(pair.get("volume") or {}).get("h24"),"price_change_24h":(pair.get("priceChange") or {}).get("h24"),
+            "pair_address":pair.get("pairAddress"),"url":pair.get("url"),"source":"DexPaprika"})
+        if len(tokens)>=limit: break
+    for token in tokens:
+        await _kv_put(f"token:{network}:{token['address'].lower()}",{"saved_at":int(time.time()),"pairs":_TOKEN_CACHE[f"{network}:{token['address'].lower()}"][1]},_STALE_TTL)
+    return {"agent":"HUNTER","source":"DexPaprika","network":network,"status":"success" if tokens else "empty",
+        "results_count":len(tokens),"pages_scanned":1,"pools_seen":len(rows),"unique_tokens_found":len(tokens),
+        "provider_request_count":1,"tokens":tokens}
 
 async def scan_latest(chain_id: str | None = None, limit: int = 30):
-    safe_limit = max(1, min(int(limit), 30))
-    network = (chain_id or "eth").strip().lower()
-    now = time.monotonic()
-    cached = _SCAN_CACHE.get(network)
+    safe_limit=max(1,min(int(limit),30)); network=NETWORKS.get((chain_id or "eth").strip().lower(),(chain_id or "ethereum").strip().lower())
+    now=time.monotonic(); cached=_SCAN_CACHE.get(network)
     if cached is None:
-        persisted = await _read_scan_cache(network)
-        if persisted is not None:
-            _SCAN_CACHE[network] = (now, persisted)
-            cached = _SCAN_CACHE[network]
-    if cached and now - cached[0] <= _SCAN_CACHE_TTL_SECONDS:
-        data = dict(cached[1])
-        data["cache"] = "fresh"
-        data["status"] = "success" if data.get("tokens") else data.get("status", "empty")
-        return {**data, "tokens": (data.get("tokens") or [])[:safe_limit],
-                "results_count": len((data.get("tokens") or [])[:safe_limit])}
-
-    stale_data = None
-    if cached and now - cached[0] <= _SCAN_STALE_TTL_SECONDS:
-        stale_data = cached[1]
-
-    cooldown_until = _SCAN_COOLDOWN.get(network, 0.0)
-    if now < cooldown_until:
-        if stale_data is not None:
-            data = dict(stale_data)
-            data["cache"] = "stale"
-            data["provider_status"] = "rate_limited"
-            data["tokens"] = (data.get("tokens") or [])[:safe_limit]
-            data["results_count"] = len(data["tokens"])
-            return data
-        wait = max(1, int(cooldown_until - now))
-        return {"agent": "HUNTER", "source": "GeckoTerminal", "network": network,
-                "status": "rate_limited", "message": f"GeckoTerminal cooldown; retry in about {wait}s",
-                "retry_later": True, "tokens": [], "results_count": 0}
-
+        persisted=await _kv_get(f"scan:dexpaprika:{network}")
+        if isinstance(persisted,dict) and isinstance(persisted.get("data"),dict):
+            cached=(now,persisted["data"]); _SCAN_CACHE[network]=cached
+    if cached and now-cached[0] <= _SCAN_TTL:
+        d=dict(cached[1]); d["cache"]="fresh"; d["tokens"]=(d.get("tokens") or [])[:safe_limit]; d["results_count"]=len(d["tokens"]); return d
+    stale=cached[1] if cached and now-cached[0] <= _STALE_TTL else None
     try:
-        result = await _scan_gecko(network, safe_limit)
-        if result.get("status") == "success":
-            await _write_scan_cache(network, result)
-            _SCAN_COOLDOWN.pop(network, None)
-            result = dict(result)
-            result["cache"] = "live"
-        return result
-    except Exception as gecko_error:
-        message = str(gecko_error) or type(gecko_error).__name__
-        if "429" in message:
-            _SCAN_COOLDOWN[network] = time.monotonic() + 60
-            await _kv_put(f"cooldown:scan:{network}", {"until": int(time.time()) + 60}, 120)
-            if stale_data is None:
-                stale_data = await _read_scan_cache(network)
-            if stale_data is not None:
-                data = dict(stale_data)
-                data["cache"] = "stale"
-                data["provider_status"] = "rate_limited"
-                data["tokens"] = (data.get("tokens") or [])[:safe_limit]
-                data["results_count"] = len(data["tokens"])
-                return data
-            return {
-                "agent": "HUNTER", "source": "GeckoTerminal", "network": network,
-                "status": "rate_limited", "message": "GeckoTerminal HTTP 429; no fresh scan available yet",
-                "retry_later": True, "tokens": [], "results_count": 0,
-            }
-        if stale_data is not None:
-            data = dict(stale_data)
-            data["cache"] = "stale"
-            data["provider_status"] = "error"
-            data["tokens"] = (data.get("tokens") or [])[:safe_limit]
-            data["results_count"] = len(data["tokens"])
-            return data
-        return {
-            "agent": "HUNTER", "source": "GeckoTerminal", "network": network,
-            "status": "error", "message": message[:180], "tokens": [],
-            "results_count": 0,
-        }
+        data=await _scan_dexpaprika(network,safe_limit)
+        if data.get("status")=="success":
+            _SCAN_CACHE[network]=(time.monotonic(),data)
+            await _kv_put(f"scan:dexpaprika:{network}",{"saved_at":int(time.time()),"data":data},_STALE_TTL)
+        data["cache"]="live"; return data
+    except Exception as exc:
+        if stale:
+            d=dict(stale); d["cache"]="stale"; d["provider_error"]=str(exc)[:180]; d["tokens"]=(d.get("tokens") or [])[:safe_limit]; d["results_count"]=len(d["tokens"]); return d
+        return {"agent":"HUNTER","source":"DexPaprika","network":network,"status":"rate_limited" if "429" in str(exc) else "error",
+            "message":str(exc)[:200],"retry_later":"429" in str(exc),"tokens":[],"results_count":0}
+
+async def get_token_pairs(token_address: str, chain_id: str | None = None):
+    if not token_address or len(token_address)>100: raise ValueError("Invalid token address")
+    address=token_address.strip(); network=NETWORKS.get((chain_id or "eth").strip().lower(),(chain_id or "ethereum").strip().lower())
+    key=f"{network}:{address.lower()}"; now=time.monotonic(); cached=_TOKEN_CACHE.get(key)
+    if cached and now-cached[0] <= _TOKEN_TTL: return cached[1]
+    persisted=await _kv_get(f"token:{network}:{address.lower()}")
+    if isinstance(persisted,dict) and isinstance(persisted.get("pairs"),list): return persisted["pairs"]
+    url=f"{API}/networks/{quote(network,safe='_-')}/tokens/{quote(address,safe='')}/pools"
+    status,payload,retry=await _fetch_json(url)
+    if status==429: raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))
+    if status<200 or status>=300: raise RuntimeError(f"DexPaprika HTTP {status}")
+    pairs=[]
+    for pool in _pool_rows(payload):
+        if isinstance(pool,dict): pairs.append(_normalize_pool(pool,network,address))
+    if not pairs and isinstance(payload,dict) and payload.get("address"):
+        pairs=[_normalize_pool(payload,network,address)]
+    _TOKEN_CACHE[key]=(time.monotonic(),pairs)
+    if pairs: await _kv_put(f"token:{network}:{address.lower()}",{"saved_at":int(time.time()),"pairs":pairs},_STALE_TTL)
+    return pairs

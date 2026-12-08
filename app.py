@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics
 from overmind import analyze_pair
 from sentinel import assess_pair
 
-VERSION = "0.3.13"
+VERSION = "0.4.0"
 
 
 def _now():
@@ -16,7 +16,7 @@ def _now():
 def home():
     return {
         "system": "PHANTOM AI", "version": VERSION, "status": "online",
-        "data_source": "GeckoTerminal", "agents": ["SENTINEL", "HUNTER", "OVERMIND"],
+        "data_source": "DexPaprika", "agents": ["SENTINEL", "HUNTER", "OVERMIND"],
     }
 
 
@@ -27,9 +27,9 @@ def health():
 def agents():
     return {
         "SENTINEL": "Preliminary liquidity, volume and price-movement screening",
-        "HUNTER": "Latest DEX pools and token market data from GeckoTerminal",
+        "HUNTER": "Latest DEX pools and token market data from DexPaprika",
         "OVERMIND": "Combined heuristic market assessment",
-        "data_source": "GeckoTerminal",
+        "data_source": "DexPaprika",
     }
 
 
@@ -66,11 +66,11 @@ async def dispatch(path: str, query_string: str = ""):
             # behind RuntimeError, so future endpoint failures are actionable.
             detail = str(exc) or type(exc).__name__
             if "429" in detail or "rate-limit cooldown" in detail:
-                return {"error": "GeckoTerminal rate limited", "detail": detail[:300],
-                        "source": "GeckoTerminal", "retry_later": True}, 429
-            return {"error": "GeckoTerminal request failed", "detail": detail[:300]}, 502
+                return {"error": "DexPaprika rate limited", "detail": detail[:300],
+                        "source": "DexPaprika", "retry_later": True}, 429
+            return {"error": "DexPaprika request failed", "detail": detail[:300]}, 502
         if not pairs:
-            return {"error": "No GeckoTerminal pools found for this token/network"}, 404
+            return {"error": "No DexPaprika pools found for this token/network"}, 404
         results = []
         for pair in pairs[:10]:
             market = {
@@ -85,11 +85,11 @@ async def dispatch(path: str, query_string: str = ""):
                 "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
                 "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
                 "pair_created_at": pair.get("pairCreatedAt"),
-                "url": pair.get("url"), "source": "GeckoTerminal",
+                "url": pair.get("url"), "source": "DexPaprika",
             }
             results.append({"market": market, "sentinel": assess_pair(pair), "overmind": analyze_pair(pair)})
         return {
-            "system": "PHANTOM AI", "source": "GeckoTerminal", "timestamp": _now(),
+            "system": "PHANTOM AI", "source": "DexPaprika", "timestamp": _now(),
             "results_count": len(results), "results": results,
             "notice": "Heuristic market screening only; not a smart-contract audit or investment advice.",
         }, 200
