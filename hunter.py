@@ -120,34 +120,79 @@ def _pool_rows(payload):
     return []
 
 async def _scan_dexpaprika(network: str, limit: int):
-    # Network pool listing is one request; never fan out across pages on the free tier.
-    url = f"{API}/networks/{quote(network,safe='_-')}/pools/search?order_by=volume_usd_24h&sort=desc&limit=100"
-    status, payload, retry = await _fetch_json(url)
-    if status == 429:
-        raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))
-    if status < 200 or status >= 300: raise RuntimeError(f"DexPaprika HTTP {status}")
-    rows = _pool_rows(payload)
+    # DexPaprika search results are cursor-paginated. Continue until we have
+    # the requested number of unique base tokens or the provider has no page.
+    # A free API key is required for requests after the first page.
     tokens, seen = [], set()
-    for pool in rows:
-        if not isinstance(pool,dict): continue
-        pair = _normalize_pool(pool,network)
-        token = pair.get("baseToken") or {}
-        address = token.get("address")
-        if not address: continue
-        key = address.lower()
-        if key in seen: continue
-        seen.add(key)
-        _TOKEN_CACHE[f"{network}:{key}"] = (time.monotonic(), [pair])
-        tokens.append({"chain":network,"name":token.get("name"),"symbol":token.get("symbol"),"address":address,
-            "price_usd":pair.get("priceUsd"),"liquidity_usd":(pair.get("liquidity") or {}).get("usd"),
-            "volume_24h_usd":(pair.get("volume") or {}).get("h24"),"price_change_24h":(pair.get("priceChange") or {}).get("h24"),
-            "pair_address":pair.get("pairAddress"),"url":pair.get("url"),"source":"DexPaprika"})
-        if len(tokens)>=limit: break
+    cursor = None
+    pools_seen = 0
+    pages_scanned = 0
+    max_pages = 5
+
+    while len(tokens) < limit and pages_scanned < max_pages:
+        query = "order_by=volume_usd_24h&sort=desc&limit=100"
+        if cursor:
+            query += "&cursor=" + quote(str(cursor), safe="")
+        url = f"{API}/networks/{quote(network,safe='_-')}/pools/search?{query}"
+        status, payload, retry = await _fetch_json(url)
+        pages_scanned += 1
+        if status == 429:
+            raise RuntimeError(f"DexPaprika HTTP 429" + (f"; Retry-After {retry}s" if retry else ""))
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"DexPaprika HTTP {status}")
+        rows = _pool_rows(payload)
+        pools_seen += len(rows)
+
+        for pool in rows:
+            if not isinstance(pool, dict):
+                continue
+            pair = _normalize_pool(pool, network)
+            token = pair.get("baseToken") or {}
+            address = token.get("address")
+            if not address:
+                continue
+            key = str(address).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            _TOKEN_CACHE[f"{network}:{key}"] = (time.monotonic(), [pair])
+            tokens.append({
+                "chain": network, "name": token.get("name"),
+                "symbol": token.get("symbol"), "address": address,
+                "price_usd": pair.get("priceUsd"),
+                "liquidity_usd": (pair.get("liquidity") or {}).get("usd"),
+                "volume_24h_usd": (pair.get("volume") or {}).get("h24"),
+                "price_change_24h": (pair.get("priceChange") or {}).get("h24"),
+                "pair_address": pair.get("pairAddress"), "url": pair.get("url"),
+                "source": "DexPaprika"
+            })
+            if len(tokens) >= limit:
+                break
+
+        if len(tokens) >= limit:
+            break
+        if not isinstance(payload, dict) or not payload.get("has_next_page"):
+            break
+        cursor = payload.get("next_cursor")
+        if not cursor:
+            break
+
     for token in tokens:
-        await _kv_put(f"token:{network}:{token['address'].lower()}",{"saved_at":int(time.time()),"pairs":_TOKEN_CACHE[f"{network}:{token['address'].lower()}"][1]},_STALE_TTL)
-    return {"agent":"HUNTER","source":"DexPaprika","network":network,"status":"success" if tokens else "empty",
-        "results_count":len(tokens),"pages_scanned":1,"pools_seen":len(rows),"unique_tokens_found":len(tokens),
-        "provider_request_count":1,"tokens":tokens}
+        cache_key = f"{network}:{token['address'].lower()}"
+        cached = _TOKEN_CACHE.get(cache_key)
+        if cached:
+            await _kv_put(
+                f"token:{network}:{token['address'].lower()}",
+                {"saved_at": int(time.time()), "pairs": cached[1]},
+                _STALE_TTL
+            )
+    return {
+        "agent": "HUNTER", "source": "DexPaprika", "network": network,
+        "status": "success" if tokens else "empty",
+        "results_count": len(tokens), "pages_scanned": pages_scanned,
+        "pools_seen": pools_seen, "unique_tokens_found": len(tokens),
+        "provider_request_count": pages_scanned, "tokens": tokens
+    }
 
 async def scan_latest(chain_id: str | None = None, limit: int = 30):
     safe_limit=max(1,min(int(limit),30)); network=NETWORKS.get((chain_id or "eth").strip().lower(),(chain_id or "ethereum").strip().lower())

@@ -5,7 +5,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics
 from sentinel import assess_pair
 from overmind import analyze_pair
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 ALLOWED = {"eth":"ethereum","ethereum":"ethereum","bsc":"bsc","bnb":"bsc","sol":"solana","solana":"solana"}
 
 HTML = r"""<!doctype html>
