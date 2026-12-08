@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.8 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.9 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -47,7 +47,8 @@ HTML = r"""<!doctype html>
 <style>
 :root{
   color-scheme:dark;
-  --bg:#070b14;--panel:#0e1624;--panel2:#121c2e;--line:#243247;
+  --bg:#000a00;--panel:#001400;--panel2:#001a00;--line:#003300;
+  --green:#00ff41;--green-dim:#008f11;
   --muted:#8b9bb4;--text:#e8eef9;--cyan:#4fd6e8;--green:#3ecf8e;
   --amber:#f0b429;--red:#f07178;--purple:#a78bfa;
 }
@@ -237,6 +238,22 @@ function horizonsHtml(h){
   </div>`;
 }
 
+function sparkline(change){
+  // Simple SVG sparkline based on 24h change as visual cue
+  const c = Number(change)||0;
+  const pts = [];
+  for(let i=0;i<12;i++){
+    const x = i*10;
+    const noise = Math.sin(i*0.8)*8;
+    const trend = (c/10) * (i-6);
+    const y = 30 - trend - noise;
+    pts.push(`${x},${Math.max(5,Math.min(55,y))}`);
+  }
+  return `<svg viewBox="0 0 110 60" width="160" height="70" style="display:block;margin:6px 0">
+    <polyline fill="none" stroke="#00ff41" stroke-width="2" points="${pts.join(' ')}"/>
+  </svg>`;
+}
+
 function detailHtml(item){
   const t=item.token||{}, s=item.sentinel||{}, o=item.overmind||{};
   const ref=t.reference_comparison||{};
@@ -246,7 +263,7 @@ function detailHtml(item){
   const support=(o.supporting_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
   const risks=(o.risk_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
   const refNotes=(ref.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("")||"<li>Brak wymiarów do porównania lub profil referencyjny niedostępny</li>";
-  const desc=t.project_description? esc(t.project_description).slice(0,420): "Brak opisu w źródle";
+  const desc=t.project_description? esc(t.project_description).slice(0,800): "Brak opisu w źródle";
   return `<div class="detailbox">
     <div>
       <h4>SENTINEL (ryzyko)</h4>
@@ -263,6 +280,7 @@ function detailHtml(item){
     </div>
     <div>
       <h4>Projekt / narracja</h4>
+      ${sparkline(t.price_change_24h)}
       <p>${desc}</p>
       <p class="mono">${t.website?`<a href="${esc(t.website)}" target="_blank" rel="noopener">web</a> · `:""}${t.twitter?`<a href="${esc(t.twitter)}" target="_blank" rel="noopener">x</a> · `:""}${t.telegram?`<a href="${esc(t.telegram)}" target="_blank" rel="noopener">tg</a>`:""}</p>
       <p>Źródło: ${esc(t.source||"")} · ${esc(t.source_detail||"")}</p>
@@ -296,7 +314,7 @@ function render(data){
   const rows=(data.results||[])
     .map(item => ({...item, _up: upsidePct(item.token||{})}))
     .sort((a,b) => b._up - a._up)
-    .slice(0, 20);
+    .slice(0, 30);
   if(!rows.length){
     tbody.innerHTML = `<tr><td colspan="9" class="error">Brak wyników. ${(data.hunter&&data.hunter.message)|| data.message|| ""}</td></tr>`;
     return;
@@ -472,7 +490,7 @@ async def dispatch(path: str, query: str):
             limit = int((params.get("limit") or ["30"])[0])
         except ValueError:
             limit = 30
-        limit = max(1, min(limit, 30))
+        limit = max(1, min(limit, 50))
         scan = await scan_latest(limit=limit)
         tokens = scan.get("tokens") or []
         results = []
