@@ -5,7 +5,7 @@ import json, time
 from urllib.parse import quote
 
 API = "https://api.dexpaprika.com"
-HEADERS = {"Accept":"application/json","User-Agent":"PHANTOM-AI/0.4.7"}
+HEADERS = {"Accept":"application/json","User-Agent":"PHANTOM-AI/0.4.13"}
 _TOKEN_CACHE = {}
 _SCAN_CACHE = {}
 _TOKEN_TTL = 300
@@ -99,6 +99,46 @@ def _norm_token(row,network):
       "fdv_usd":_first(row,"fdv_usd","market_cap_usd","fdv"),
       "source":"DexPaprika","url":f"https://dexpaprika.com/{network}/token/{address}" if address else None}
 
+def _pool_rows(payload):
+    if isinstance(payload,list): return payload
+    if isinstance(payload,dict):
+        for key in ("results","pools","data","items"):
+            if isinstance(payload.get(key),list): return payload[key]
+    return []
+
+
+def _normalize_pool(pool: dict, network: str, target: str | None = None):
+    tokens = pool.get("tokens") or []
+    t0 = pool.get("token0") or (tokens[0] if len(tokens)>0 else {})
+    t1 = pool.get("token1") or (tokens[1] if len(tokens)>1 else {})
+    if not isinstance(t0,dict): t0={}
+    if not isinstance(t1,dict): t1={}
+    target_l = (target or "").lower()
+    a0 = str(_pick(t0,"address","id") or "")
+    a1 = str(_pick(t1,"address","id") or "")
+    base, quote_t = t0, t1
+    if target_l and a1.lower() == target_l and a0.lower() != target_l:
+        base, quote_t = t1, t0
+    address = _pick(pool,"id","address","pool_address")
+    price = _pick(pool,"price_usd","token_price_usd")
+    volume = _pick(pool,"volume_usd_24h","volume_24h_usd","volume_usd")
+    liquidity = _pick(pool,"liquidity_usd","tvl_usd","reserve_usd")
+    change = _pick(pool,"price_change_percentage_24h","price_change_24h","price_change")
+    return {
+        "chainId": network, "dexId": _pick(pool,"dex_id","dex_name","dex"),
+        "pairAddress": address,
+        "baseToken": {"address":_pick(base,"address","id"),"name":base.get("name"),
+                      "symbol":base.get("symbol"),"has_image":base.get("has_image")},
+        "quoteToken": {"address":_pick(quote_t,"address","id"),"name":quote_t.get("name"),
+                       "symbol":quote_t.get("symbol"),"has_image":quote_t.get("has_image")},
+        "priceUsd": price, "liquidity":{"usd":liquidity}, "volume":{"h24":volume},
+        "priceChange":{"h24":change},
+        "pairCreatedAt":_pick(pool,"created_at","pool_created_at"),
+        "url":f"https://dexpaprika.com/{network}/pool/{address}" if address else None,
+        "source":"DexPaprika"
+    }
+
+
 def _score(t):
     liq=_num(t.get("liquidity_usd")); vol=_num(t.get("volume_24h_usd"))
     chg=_num(t.get("price_change_24h")); tx=_num(t.get("txns_24h"))
@@ -158,70 +198,107 @@ async def _native_details(network):
       "fdv_usd":_first(payload,"fdv_usd","market_cap_usd"),"reference_unavailable":False})
     return n
 
-async def _scan_tokens(limit=30):
-    # Use the documented per-network token-search endpoint, then combine all
-    # candidates into one cross-chain ranking. No pair rows are treated as tokens.
-    networks=("ethereum","bsc","solana")
-    candidates_by_key={}
-    rows_seen=0
-    request_count=0
-    errors=[]
-    for network in networks:
-        for order in ("volume_usd_24h","price_change_percentage_24h"):
-            url=(f"{API}/networks/{quote(network,safe='_-')}/tokens/search"
-                 f"?order_by={order}&sort=desc&limit=100")
-            status,payload,retry=await _fetch_json(url)
-            request_count+=1
-            if status==429:
-                raise RuntimeError("DexPaprika HTTP 429"+(f"; Retry-After {retry}s" if retry else ""))
-            if status<200 or status>=300:
-                errors.append(f"{network} {order}: HTTP {status}")
-                continue
-            rows=_rows(payload)
-            rows_seen+=len(rows)
-            for row in rows:
-                if not isinstance(row,dict): continue
-                t=_norm_token(row,network)
-                address=t.get("address")
-                symbol=str(t.get("symbol") or "").upper()
-                if not address or not symbol or symbol in STABLE: continue
-                # Some token-search responses use canonical field names.
-                if t.get("volume_24h_usd") is None:
-                    t["volume_24h_usd"]=_first(row,"volume_usd_24h","volume_24h_usd")
-                if t.get("price_change_24h") is None:
-                    t["price_change_24h"]=_first(row,"price_change_percentage_24h","price_change_24h")
-                if t.get("liquidity_usd") is None:
-                    t["liquidity_usd"]=_first(row,"liquidity_usd")
-                if t.get("price_usd") is None:
-                    t["price_usd"]=_first(row,"price_usd","last_price_usd")
-                if t.get("txns_24h") is None:
-                    t["txns_24h"]=_first(row,"txns_24h")
-                if t.get("fdv_usd") is None:
-                    t["fdv_usd"]=_first(row,"fdv_usd")
-                key=f"{network}:{str(address).lower()}"
-                prev=candidates_by_key.get(key,{})
-                prev.update({k:v for k,v in t.items() if v is not None})
-                candidates_by_key[key]=prev
-    candidates=list(candidates_by_key.values())
-    if not candidates and errors:
-        raise RuntimeError("DexPaprika: "+"; ".join(errors)[:180])
-    for token in candidates:
-        token["hunter_score"]=_score(token)
-        token["hunter_category"]=_category(token["hunter_score"],
-            _num(token.get("price_change_24h")),_num(token.get("liquidity_usd")))
-    candidates.sort(key=lambda t:(t["hunter_score"],
-        _num(t.get("volume_24h_usd")),_num(t.get("txns_24h")),
-        _num(t.get("price_change_24h"))),reverse=True)
-    selected=candidates[:limit]
-    return {"agent":"HUNTER","source":"DexPaprika","network":"all",
-      "status":"success" if selected else "empty","results_count":len(selected),
-      "selected_token_count":len(selected),"tokens_seen":rows_seen,
-      "unique_candidates":len(candidates),"provider_request_count":request_count,
-      "network_errors":errors,"tokens":selected,
-      "selection_method":"one combined ranking from Ethereum, BNB Chain and Solana token-search results; stablecoins excluded; scored by USD liquidity, 24h USD volume, transactions, 24h momentum and FDV"}
 
-async def scan_latest(chain_id=None,limit=30):
-    safe_limit=max(1,min(int(limit),30))
+PUMP_API = "https://frontend-api-v3.pump.fun"
+
+async def _fetch_pump(url):
+    from workers import fetch
+    response=await fetch(url,headers={"Accept":"application/json","User-Agent":"Mozilla/5.0 PHANTOM-AI/0.4.12"})
+    status=int(getattr(response,"status",0) or 0)
+    if status<200 or status>=300:
+        return status,None
+    return status,await response.json()
+
+def _pump_score(row, graduated):
+    # Score available public launch metrics; missing volume/holder metrics are not fabricated.
+    mc=_num(_first(row,"usd_market_cap","market_cap_usd","market_cap"))
+    sol_res=_num(_first(row,"real_sol_reserves","virtual_sol_reserves"))/1_000_000_000
+    progress=_num(_first(row,"bonding_curve_progress","progress","bonding_curve_pct"))
+    if progress>1: progress/=100
+    age=0
+    created=_num(_first(row,"created_timestamp","created_at"))
+    if created:
+        if created>10_000_000_000: created/=1000
+        age=max(0,(time.time()-created)/3600)
+    vol=_num(_first(row,"volume_24h","volume_24h_usd","usd_volume_24h"))
+    tx=_num(_first(row,"txns_24h","transactions_24h","trade_count"))
+    score=0
+    if mc:
+        if 8000<=mc<=150000: score+=28
+        elif 150000<mc<=500000: score+=22
+        elif 500000<mc<=2000000: score+=14
+        elif mc>10000000: score-=12
+        else: score+=8
+    if vol:
+        score+= min(20, round(10*vol/max(mc,1)))
+    if tx:
+        score+=min(15,round(tx/30))
+    if not graduated and progress:
+        if .65<=progress<.95: score+=22
+        elif .4<=progress<.65: score+=14
+        elif progress>=.95: score+=8
+        elif progress<.15: score-=4
+    if graduated: score+=8
+    if age:
+        if age<=1: score+=10
+        elif age<=6: score+=8
+        elif age<=24: score+=4
+        elif age>168: score-=8
+    if sol_res and sol_res<2: score-=10
+    return max(0,min(100,score))
+
+async def _scan_tokens(limit=20):
+    # One bounded Pump.fun read: completed coins only (migrated off the bonding curve).
+    # No DexPaprika, no cross-chain sweep, no per-token fan-out.
+    url=f"{PUMP_API}/coins?limit=100&offset=0&sort=created_timestamp&order=DESC&complete=true&includeNsfw=false"
+    candidates=[]; request_count=1; errors=[]
+    status,payload=await _fetch_pump(url)
+    if status<200 or status>=300:
+        errors.append({"stage":"graduated_pumpswap","http_status":status})
+    else:
+        rows=_rows(payload)
+        for row in rows:
+            if not isinstance(row,dict): continue
+            address=_first(row,"mint","address","id")
+            if not address: continue
+            symbol=str(_first(row,"symbol") or "").upper()
+            if not symbol or symbol in STABLE or symbol in WRAPPED_NATIVE: continue
+            graduated=bool(row.get("complete", True))
+            if not graduated: continue
+            progress=_num(_first(row,"bonding_curve_progress","progress"))
+            if progress>1: progress/=100
+            mc=_first(row,"usd_market_cap","market_cap_usd","market_cap")
+            price=_first(row,"price_usd","price")
+            item={"chain":"solana","address":address,"symbol":symbol,
+              "name":_first(row,"name") or symbol,"price_usd":price,
+              "liquidity_usd":_first(row,"liquidity_usd"),
+              "volume_24h_usd":_first(row,"volume_24h_usd","volume_24h"),
+              "price_change_24h":_first(row,"price_change_24h","price_change_percentage_24h"),
+              "txns_24h":_first(row,"txns_24h","trade_count"),
+              "fdv_usd":mc,"market_cap_usd":mc,
+              "graduated":graduated,"bonding_curve_progress":round(progress*100,1),
+              "stage":"PUMPSWAP" if graduated else "BONDING CURVE",
+              "source":"Pump.fun","url":f"https://pump.fun/coin/{address}"}
+            item["hunter_score"]=_pump_score(row,graduated)
+            item["hunter_category"]=_category(item["hunter_score"],_num(item.get("price_change_24h")),_num(item.get("liquidity_usd")))
+            candidates.append(item)
+    unique={}
+    for item in candidates:
+        unique[item["address"]]=item
+    candidates=list(unique.values())
+    candidates.sort(key=lambda t:(t["hunter_score"],_num(t.get("volume_24h_usd")),_num(t.get("market_cap_usd"))),reverse=True)
+    selected=candidates[:max(1,min(int(limit),20))]
+    status="success" if selected else ("error" if errors else "empty")
+    return {"agent":"HUNTER","source":"Pump.fun","network":"solana",
+      "status":status,"results_count":len(selected),"selected_token_count":len(selected),
+      "unique_candidates":len(candidates),"provider_request_count":request_count,
+      "stage_counts":{"bonding_curve":sum(not x["graduated"] for x in candidates),
+                      "graduated_pumpswap":sum(x["graduated"] for x in candidates)},
+      "network_errors":errors,"tokens":selected,
+      "selection_method":"Two bounded Pump.fun feeds (new bonding-curve launches and completed/migrated coins), deduplicated and ranked by available launch metrics. Missing volume/holder data is not invented."}
+
+async def scan_latest(chain_id=None,limit=20):
+    safe_limit=max(1,min(int(limit),20))
     now=time.monotonic(); cached=_SCAN_CACHE.get("global")
     if cached is None:
         persisted=await _kv_get("scan:vip:global")
@@ -239,7 +316,7 @@ async def scan_latest(chain_id=None,limit=30):
     except Exception as exc:
         if stale:
             d=dict(stale); d["cache"]="stale"; d["provider_error"]=str(exc)[:180]; d["tokens"]=(d.get("tokens") or [])[:safe_limit]; d["results_count"]=len(d["tokens"]); return d
-        return {"agent":"HUNTER","source":"DexPaprika","network":"all",
+        return {"agent":"HUNTER","source":"Pump.fun","network":"solana",
           "status":"rate_limited" if "429" in str(exc) else "error",
           "message":str(exc)[:200],"retry_later":"429" in str(exc),"tokens":[],"results_count":0,"provider_request_count":0}
 
