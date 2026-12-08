@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.0.7 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.0.8 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -295,8 +295,8 @@ function render(data){
 
   const rows=(data.results||[])
     .map(item => ({...item, _up: upsidePct(item.token||{})}))
-    .filter(item => item._up >= 60)
-    .sort((a,b) => b._up - a._up);
+    .sort((a,b) => b._up - a._up)
+    .slice(0, 20);
   if(!rows.length){
     tbody.innerHTML = `<tr><td colspan="9" class="error">Brak wyników. ${(data.hunter&&data.hunter.message)|| data.message|| ""}</td></tr>`;
     return;

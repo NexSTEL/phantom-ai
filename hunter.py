@@ -678,13 +678,17 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
 
     if not _is_solana(row):
         return None
-    if not _is_graduated(row):
+    # Allow non-Pump.fun tokens if they come from DEX sources and have real trading data
+    is_pump_graduated = _is_graduated(row)
+    is_dex_source = "dexscreener" in source_tag or "gecko" in source_tag
+    has_trading = _num(_first(row, "liquidity_usd", "volume_24h_usd", "volume_24h")) is not None
+    if not is_pump_graduated and not (is_dex_source and has_trading):
         return None
 
     symbol = str(_first(row, "symbol", "ticker") or "")[:20]
     name = str(_first(row, "name", "token_name") or symbol or address[:8])[:80]
 
-    market_score, market_evidence, market_missing = _market_score(row, graduated=True)
+    market_score, market_evidence, market_missing = _market_score(row, graduated=is_pump_graduated)
     proj = _project_and_narrative(row)
 
     total = market_score
@@ -727,8 +731,8 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         "bundler_share_bps": _num(_first(row, "bundler_share_bps")),
         "real_sol_reserves": _num(_first(row, "real_sol_reserves")),
         "age_hours": age_h,
-        "graduated": True,
-        "complete": True,
+        "graduated": is_pump_graduated,
+        "complete": is_pump_graduated,
         "image_uri": _first(row, "image_uri", "image"),
         "market_score": market_score,
         "market_evidence": market_evidence,
@@ -798,7 +802,7 @@ async def _fetch_dexscreener_solana_boosts() -> tuple[list[dict], dict]:
                 "website": (item.get("links") or [None])[0]
                 if isinstance(item.get("links"), list)
                 else None,
-                "complete": True,  # boosts are typically tradeable / post-launch
+                "complete": is_pump_graduated,  # boosts are typically tradeable / post-launch
                 "launchpad": "unknown",
                 "image_uri": item.get("icon") or item.get("header"),
                 "_boost": True,
@@ -884,7 +888,7 @@ async def _fetch_geckoterminal_new_pools() -> tuple[list[dict], dict]:
                 "pool_address": attrs.get("address"),
                 "name": name,
                 "chain_id": "solana",
-                "complete": True,
+                "complete": is_pump_graduated,
                 "liquidity_usd": _num(attrs.get("reserve_in_usd")),
                 "volume_24h_usd": _num(
                     (attrs.get("volume_usd") or {}).get("h24")
@@ -1046,7 +1050,7 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
             "buys_24h": c.get("buys_24h"),
             "sells_24h": c.get("sells_24h"),
             "swaps_24h": c.get("swaps_24h"),
-            "complete": True,
+            "complete": is_pump_graduated,
         }
         ms, me, mm = _market_score(synthetic, graduated=True)
         c["market_score"] = ms
