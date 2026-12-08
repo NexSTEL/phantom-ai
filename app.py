@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.1.0 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.1.1 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -50,21 +50,21 @@ HTML = r"""<!doctype html>
   --bg:#000000;--panel:#001100;--panel2:#001800;--line:#003300;
   --green:#00ff41;--green-dim:#00aa22;
   --text:#00ff41;--muted:#008f11;
-  --muted:#8b9bb4;--text:#e8eef9;--cyan:#4fd6e8;--green:#3ecf8e;
+  --muted:#00aa22;--text:#00ff41;--cyan:#00ff41;--green:#00ff41;
   --amber:#f0b429;--red:#f07178;--purple:#a78bfa;
 }
 *{box-sizing:border-box}
-body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#00ff41;background:#000;margin:0;background:radial-gradient(ellipse at 10% -10%,#1a2d4a 0,transparent 45%),var(--bg);color:var(--text);font:14.5px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#00ff41;background:#000;margin:0;background:#000;color:#00ff41;font:14.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .wrap{max-width:1280px;margin:0 auto;padding:20px 18px 48px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px}
 .brandline{display:flex;gap:12px;align-items:center}
 .logo{width:46px;height:46px;flex:none}
 .brand{font-size:24px;font-weight:900;letter-spacing:1.5px}
-.brand span{color:var(--cyan)}
+.brand span{color:#00ff41}
 .sub{color:var(--muted);font-size:12.5px;margin-top:2px}
 .pill{border:1px solid var(--line);border-radius:999px;padding:7px 12px;color:var(--muted);font-size:12px;background:#0c1422}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:16px 0}
-.card,.panel{background:linear-gradient(160deg,#121c2e,#0c1420);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card,.panel{background:#001100;border:1px solid #003300;border-radius:14px;padding:14px 16px;color:#00ff41}
 .metric{font-size:24px;font-weight:800;margin-top:4px}
 .label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
 .agents{display:grid;grid-template-columns:repeat(3,1fr);gap:11px;margin:12px 0 18px}
@@ -73,7 +73,7 @@ body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#00f
 .agent small{color:var(--muted);line-height:1.4}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
 button,select{background:#172338;border:1px solid #2f4563;color:var(--text);padding:10px 14px;border-radius:10px;font-weight:650;font-size:13px}
-button{cursor:pointer}button.primary{background:linear-gradient(90deg,#0a7a92,#1a5f9c);border:0}
+button{cursor:pointer}button.primary{background:#003300;border:1px solid #00ff41;color:#00ff41}
 button:disabled{opacity:.55;cursor:wait}
 .status{color:var(--muted);font-size:12.5px}
 .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px;background:#0b1220}
@@ -127,7 +127,7 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
     </svg>
     <div>
       <div class="brand">PHANTOM <span>AI</span></div>
-      <div class="sub">Pump.fun → PumpSwap · HUNTER / SENTINEL / OVERMIND · multi-source discovery</div>
+      <div class="sub">Skaner tokenów Solana (Pump.fun + DEX). HUNTER odkrywa, SENTINEL ocenia ryzyko, OVERMIND ocenia narrację. Heurystyki, nie porada.</div>
     </div>
   </div>
   <div class="pill" id="verpill">v1.0.0</div>
@@ -167,7 +167,7 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 
 <div class="controls">
   <button class="primary" id="btn-scan" data-i18n="scan">Skanuj teraz</button>
-  <button id="btn-lang" style="padding:8px 12px;font-size:12px">EN</button>
+  <button id="btn-lang" style="padding:10px 16px;font-size:14px;font-weight:700;border:1px solid #00ff41;background:#001100;color:#00ff41">EN</button>
   <span class="status" id="status">Gotowy</span>
 </div>
 
