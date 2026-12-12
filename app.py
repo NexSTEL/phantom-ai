@@ -153,6 +153,20 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
 <p class="note">
   PHANTOM AI surfaces 30 tokens per scan across Solana and BNB, focusing on migrated Pump.fun coins and active DEX pairs. Ranking combines recovery patterns, narrative signals and trading activity. The model and data sources are under active development — each release adds finer signals and broader coverage.
 </p>
+
+<section class="panel" style="margin-top:28px">
+  <div class="label">Roadmap</div>
+  <p style="margin:8px 0 12px;color:var(--muted)">As PHANTOM AI grows and gains users, we will deliver:</p>
+  <ol style="margin:0;padding-left:20px;color:var(--text);line-height:1.6">
+    <li><b>Deeper narrative signals</b> — richer extraction from descriptions, social links and community activity proxies, within what public APIs provide.</li>
+    <li><b>More stable data feeds</b> — reduced rate-limit impact from DexScreener and smarter caching so scans stay consistent.</li>
+    <li><b>Clearer ranking transparency</b> — explicit breakdown of how the composite score and percentage are calculated.</li>
+    <li><b>Additional chains</b> — expand beyond Solana and BNB to other active networks as demand appears.</li>
+    <li><b>Alerts</b> — optional notifications when a token crosses a chosen score threshold.</li>
+  </ol>
+  <p style="margin-top:12px;color:var(--muted);font-size:13px">These items will be implemented progressively as the project scales.</p>
+</section>
+
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
