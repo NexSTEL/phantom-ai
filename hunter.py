@@ -676,7 +676,8 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         return None
     address = str(address)
 
-    if not _is_solana(row):
+    chain = str(_first(row, "chain_id", "chainId", "chain") or "").lower()
+    if chain and "solana" not in chain and chain not in ("bsc", "bnb", ""):
         return None
     # Allow non-Pump.fun tokens if they come from DEX sources and have real trading data
     is_pump_graduated = _is_graduated(row)
@@ -707,7 +708,7 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         "mint": address,
         "symbol": symbol.upper() if symbol else "?",
         "name": name,
-        "chain": "solana",
+        "chain": "bsc" if "bsc" in str(source_tag) or "bnb" in str(source_tag) else "solana",
         "source": source_tag,
         "source_detail": _first(row, "launchpad", "platform") or "pump",
         "price_usd": _num(_first(row, "price_usd", "price")),
@@ -755,7 +756,7 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         "reference_example": address == REFERENCE_TOKEN_MINT,
         "fetched_at": int(time.time()),
         "url_pump": f"https://pump.fun/coin/{address}",
-        "url_dexscreener": f"https://dexscreener.com/solana/{address}",
+        "url_dexscreener": f"https://dexscreener.com/{"bsc" if "bsc" in str(source_tag) or "bnb" in str(source_tag) else "solana"}/{address}",
     }
     return item
 
@@ -774,6 +775,75 @@ async def _fetch_pump_board(board: str, limit: int = 80) -> tuple[list[dict], di
     meta["count"] = len(rows)
     return [r for r in rows if isinstance(r, dict)], meta
 
+
+
+async def _fetch_dexscreener_latest_solana() -> tuple[list[dict], dict]:
+    """Pull recent Solana pairs from DexScreener search/trending style endpoint."""
+    url = f"{DEXSCREENER_API}/latest/dex/search?q=SOL"
+    status, payload = await _fetch_json(url)
+    meta = {"stage": "dexscreener_latest", "http_status": status, "count": 0}
+    out: list[dict] = []
+    if status != 200 or not isinstance(payload, dict):
+        return out, meta
+    pairs = payload.get("pairs") or []
+    for pair in pairs[:40]:
+        if not isinstance(pair, dict):
+            continue
+        base = pair.get("baseToken") or {}
+        if (pair.get("chainId") or "").lower() != "solana":
+            continue
+        addr = base.get("address")
+        if not addr:
+            continue
+        out.append({
+            "mint": addr,
+            "chain_id": "solana",
+            "symbol": base.get("symbol") or "",
+            "name": base.get("name") or base.get("symbol") or "",
+            "liquidity_usd": _num((pair.get("liquidity") or {}).get("usd")),
+            "volume_24h_usd": _num((pair.get("volume") or {}).get("h24")),
+            "price_change_24h": _num((pair.get("priceChange") or {}).get("h24")),
+            "price_usd": _num(pair.get("priceUsd")),
+            "complete": False,
+            "launchpad": "dex",
+            "_dex_pair": True,
+        })
+    meta["count"] = len(out)
+    return out, meta
+
+
+async def _fetch_dexscreener_latest_bnb() -> tuple[list[dict], dict]:
+    url = f"{DEXSCREENER_API}/latest/dex/search?q=BNB"
+    status, payload = await _fetch_json(url)
+    meta = {"stage": "dexscreener_latest_bnb", "http_status": status, "count": 0}
+    out: list[dict] = []
+    if status != 200 or not isinstance(payload, dict):
+        return out, meta
+    pairs = payload.get("pairs") or []
+    for pair in pairs[:30]:
+        if not isinstance(pair, dict):
+            continue
+        if (pair.get("chainId") or "").lower() not in ("bsc", "bnb"):
+            continue
+        base = pair.get("baseToken") or {}
+        addr = base.get("address")
+        if not addr:
+            continue
+        out.append({
+            "mint": addr,
+            "chain_id": "bsc",
+            "symbol": base.get("symbol") or "",
+            "name": base.get("name") or base.get("symbol") or "",
+            "liquidity_usd": _num((pair.get("liquidity") or {}).get("usd")),
+            "volume_24h_usd": _num((pair.get("volume") or {}).get("h24")),
+            "price_change_24h": _num((pair.get("priceChange") or {}).get("h24")),
+            "price_usd": _num(pair.get("priceUsd")),
+            "complete": False,
+            "launchpad": "dex-bnb",
+            "_dex_pair": True,
+        })
+    meta["count"] = len(out)
+    return out, meta
 
 async def _fetch_dexscreener_solana_boosts() -> tuple[list[dict], dict]:
     """DexScreener token boosts / profiles as supplementary discovery."""
@@ -980,6 +1050,16 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
             raw_rows.append((f"pump:{board}", r))
 
     # 2) DexScreener boosts — supplementary Solana discovery
+    latest_rows, latest_meta = await _fetch_dexscreener_latest_solana()
+    stages.append(latest_meta)
+    for r in latest_rows:
+        raw_rows.append(("dexscreener:latest", r))
+
+    bnb_rows, bnb_meta = await _fetch_dexscreener_latest_bnb()
+    stages.append(bnb_meta)
+    for r in bnb_rows:
+        raw_rows.append(("dexscreener:bnb", r))
+
     boost_rows, boost_meta = await _fetch_dexscreener_solana_boosts()
     request_count += 1
     stage_meta.append(boost_meta)
