@@ -235,14 +235,12 @@ function liveChart(addr){
 
 function detailHtml(item){
   const t=item.token||{}, s=item.sentinel||{}, o=item.overmind||{};
-  const ref=t.reference_comparison||{};
-  const missS=(s.missing_fields||[]).join(", ")||"brak";
+    const missS=(s.missing_fields||[]).join(", ")||"brak";
   const missO=(o.missing_fields||[]).join(", ")||"brak";
   const warns=(s.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>No warnings</li>";
   const support=(o.supporting_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
   const risks=(o.risk_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
-  const refNotes=(ref.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("")||"<li>No dimensions to compare or reference profile unavailable</li>";
-  const desc=t.project_description? esc(t.project_description).slice(0,800): "No description in source";
+    const desc=t.project_description? esc(t.project_description).slice(0,800): "No description in source";
   return `<div class="detailbox">
     <div style="margin-bottom:16px">
       <h4>Chart</h4>
@@ -272,12 +270,7 @@ function detailHtml(item){
       <p>Źródło: ${esc(t.source||"")} · ${esc(t.source_detail||"")}</p>
       <p><a href="${esc(t.url_dexscreener||'#')}" target="_blank" rel="noopener">DexScreener</a> · <a href="${esc(t.url_pump||'#')}" target="_blank" rel="noopener">Pump.fun</a></p>
     </div>
-    <div>
-      <h4>Reference comparison</h4>
-      <p>${ref.available? "Reference profile available": "Reference profile unavailable"} ${ref.reference_symbol? "("+esc(ref.reference_symbol)+")":""}</p>
-      <ul>${refNotes}</ul>
-      <p class="mono">${esc((ref.disclaimer||"").slice(0,160))}</p>
-    </div>
+
     </div>
   </div>`;
 }
