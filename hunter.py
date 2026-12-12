@@ -756,7 +756,7 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         "reference_example": address == REFERENCE_TOKEN_MINT,
         "fetched_at": int(time.time()),
         "url_pump": f"https://pump.fun/coin/{address}",
-        "url_dexscreener": f"https://dexscreener.com/{"bsc" if "bsc" in str(source_tag) or "bnb" in str(source_tag) else "solana"}/{address}",
+        "url_dexscreener": "https://dexscreener.com/" + ("bsc" if "bsc" in str(source_tag) or "bnb" in str(source_tag) else "solana") + "/" + address,
     }
     return item
 
