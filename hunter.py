@@ -1050,15 +1050,21 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
             raw_rows.append((f"pump:{board}", r))
 
     # 2) DexScreener boosts — supplementary Solana discovery
-    latest_rows, latest_meta = await _fetch_dexscreener_latest_solana()
-    stages.append(latest_meta)
-    for r in latest_rows:
-        raw_rows.append(("dexscreener:latest", r))
+    try:
+        latest_rows, latest_meta = await _fetch_dexscreener_latest_solana()
+        stages.append(latest_meta)
+        for r in latest_rows:
+            raw_rows.append(("dexscreener:latest", r))
+    except Exception as e:
+        stages.append({"stage": "dexscreener_latest", "error": str(e)[:120]})
 
-    bnb_rows, bnb_meta = await _fetch_dexscreener_latest_bnb()
-    stages.append(bnb_meta)
-    for r in bnb_rows:
-        raw_rows.append(("dexscreener:bnb", r))
+    try:
+        bnb_rows, bnb_meta = await _fetch_dexscreener_latest_bnb()
+        stages.append(bnb_meta)
+        for r in bnb_rows:
+            raw_rows.append(("dexscreener:bnb", r))
+    except Exception as e:
+        stages.append({"stage": "dexscreener_bnb", "error": str(e)[:120]})
 
     boost_rows, boost_meta = await _fetch_dexscreener_solana_boosts()
     request_count += 1

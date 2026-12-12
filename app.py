@@ -362,7 +362,7 @@ async function scan(){
     render(data);
     setText("status", "OK · "+(data.timestamp||"")+" · cache="+(data.hunter&&data.cache|| data.cache||"live"));
   }catch(e){
-    setText("status", "Błąd: "+e.message);
+    setText("status", "error"); setText("m-status", "error"); console.error(e);
     tbody.innerHTML=`<tr><td colspan="9" class="error">${esc(e.message)}</td></tr>`;
   }finally{
     if(btn) btn.disabled=false;
