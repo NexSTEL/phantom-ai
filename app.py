@@ -73,7 +73,7 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
 .tokenlogo img{width:100%;height:100%;object-fit:cover}
 .up{color:var(--green)} .down{color:var(--red)}
 .detailbox{margin-top:8px;padding:12px;background:#0a101c;border-radius:12px;border:1px solid var(--line)}
-.detailbox iframe{width:100%;height:640px;border:0;border-radius:10px;background:#070a12}
+.detailbox iframe{width:100%;height:380px;border:0;border-radius:10px;background:#070a12}
 @media(max-width:700px){.agents{grid-template-columns:1fr}.grid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -211,7 +211,7 @@ function liveChart(addr){
   if(!addr) return "";
   const url = `https://dexscreener.com/solana/${addr}?embed=1&theme=dark&trades=0&info=0`;
   return `<div style="margin:8px 0">
-    <iframe src="${url}" style="width:100%;height:640px;border:1px solid #1e2a40;border-radius:12px;background:#070a12" loading="lazy"></iframe>
+    <iframe src="${url}" style="width:100%;height:420px;border:1px solid #1e2a40;border-radius:12px;background:#070a12" loading="lazy"></iframe>
   </div>`;
 }
 
@@ -362,7 +362,7 @@ async function scan(){
     render(data);
     setText("status", "OK · "+(data.timestamp||"")+" · cache="+(data.hunter&&data.cache|| data.cache||"live"));
   }catch(e){
-    setText("status", "error"); setText("m-status", "error"); console.error(e);
+    setText("status", "Błąd: "+e.message);
     tbody.innerHTML=`<tr><td colspan="9" class="error">${esc(e.message)}</td></tr>`;
   }finally{
     if(btn) btn.disabled=false;
