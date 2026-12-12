@@ -72,8 +72,8 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
 .tokenlogo{width:28px;height:28px;border-radius:50%;background:#1a2a40;overflow:hidden;display:grid;place-items:center;font-size:10px}
 .tokenlogo img{width:100%;height:100%;object-fit:cover}
 .up{color:var(--green)} .down{color:var(--red)}
-.detailbox{margin-top:8px;padding:12px;background:#0a101c;border-radius:12px;border:1px solid var(--line)}
-.detailbox iframe{width:100%;height:640px;border:0;border-radius:10px;background:#070a12}
+.detailbox{margin:8px 0;padding:16px;background:#0a101c;border-radius:12px;border:1px solid var(--line);width:100%;display:block}
+.detailbox iframe{width:100%;height:520px;border:0;border-radius:10px;background:#070a12}
 @media(max-width:700px){.agents{grid-template-columns:1fr}.grid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -211,7 +211,7 @@ function liveChart(addr){
   if(!addr) return "";
   const url = `https://dexscreener.com/solana/${addr}?embed=1&theme=dark&trades=0&info=0`;
   return `<div style="margin:8px 0">
-    <iframe src="${url}" style="width:100%;height:640px;border:1px solid #1e2a40;border-radius:12px;background:#070a12" loading="lazy"></iframe>
+    <iframe src="${url}" style="width:100%;height:520px;border:1px solid #1e2a40;border-radius:12px;background:#070a12" loading="lazy"></iframe>
   </div>`;
 }
 
@@ -226,6 +226,15 @@ function detailHtml(item){
   const refNotes=(ref.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("")||"<li>Brak wymiarów do porównania lub profil referencyjny niedostępny</li>";
   const desc=t.project_description? esc(t.project_description).slice(0,800): "Brak opisu w źródle";
   return `<div class="detailbox">
+    <div style="margin-bottom:16px">
+      <h4>Wykres</h4>
+      ${liveChart(t.address||t.mint)}
+    </div>
+    <div style="margin-bottom:12px">
+      <h4>Opis</h4>
+      <p>${desc}</p>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
     <div>
       <h4>SENTINEL (ryzyko)</h4>
       <p>Score <b>${s.risk_score??"—"}</b> · ${esc(s.risk_level||"")} · pewność ${esc(s.confidence||"")}</p>
@@ -240,9 +249,7 @@ function detailHtml(item){
       <p>Braki: ${esc(missO)}</p>
     </div>
     <div>
-      <h4>Projekt / narracja</h4>
-      ${liveChart(t.address||t.mint)}
-      <p>${desc}</p>
+      <h4>Linki</h4>
       <p class="mono">${t.website?`<a href="${esc(t.website)}" target="_blank" rel="noopener">web</a> · `:""}${t.twitter?`<a href="${esc(t.twitter)}" target="_blank" rel="noopener">x</a> · `:""}${t.telegram?`<a href="${esc(t.telegram)}" target="_blank" rel="noopener">tg</a>`:""}</p>
       <p>Źródło: ${esc(t.source||"")} · ${esc(t.source_detail||"")}</p>
       <p><a href="${esc(t.url_dexscreener||'#')}" target="_blank" rel="noopener">DexScreener</a> · <a href="${esc(t.url_pump||'#')}" target="_blank" rel="noopener">Pump.fun</a></p>
@@ -252,6 +259,7 @@ function detailHtml(item){
       <p>${ref.available? "Profil referencyjny dostępny": "Profil referencyjny niedostępny"} ${ref.reference_symbol? "("+esc(ref.reference_symbol)+")":""}</p>
       <ul>${refNotes}</ul>
       <p class="mono">${esc((ref.disclaimer||"").slice(0,160))}</p>
+    </div>
     </div>
   </div>`;
 }
@@ -294,8 +302,9 @@ function render(data){
       <td>${horizonsHtml(t.horizon_scores)}</td>
       <td>MC ${money(t.market_cap_usd)}<br>Liq ${money(t.liquidity_usd)}<br>Vol ${money(t.volume_24h_usd)} · ${pct(t.price_change_24h)}</td>
       <td>${tag(t.novelty, t.novelty||"—")}${t.score_delta!=null? `<div class="mono">Δ ${t.score_delta}</div>`:""}</td>
-      <td><details class="rowdetail"><summary>rozwiń</summary>${detailHtml(item)}</details></td>
-    </tr>`;
+      <td><details class="rowdetail" onclick="this.closest('tr').nextElementSibling.style.display=this.open?'':'none'"><summary>rozwiń</summary></details></td>
+    </tr>
+    <tr class="detailrow" style="display:none"><td colspan="9">${detailHtml(item)}</td></tr>`;
   }).join("");
 }
 
