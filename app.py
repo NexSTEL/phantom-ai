@@ -85,6 +85,12 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
   <p>Multi-source token intelligence · Solana & BNB</p>
 </div>
 
+<div style="text-align:center;margin:24px 0">
+  <video controls playsinline style="max-width:100%;width:640px;border-radius:16px;border:1px solid #1a2540">
+    <source src="https://raw.githubusercontent.com/NexSTEL/phantom-ai/main/phantom-demo.mp4" type="video/mp4">
+  </video>
+</div>
+
 <section class="grid">
   <div class="card"><div class="label">Status</div><div class="metric" id="m-status">—</div></div>
   <div class="card"><div class="label">Candidates</div><div class="metric" id="m-candidates">—</div></div>
