@@ -756,7 +756,7 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
         "reference_example": address == REFERENCE_TOKEN_MINT,
         "fetched_at": int(time.time()),
         "url_pump": f"https://pump.fun/coin/{address}",
-        "url_dexscreener": f"https://dexscreener.com/{"bsc" if "bsc" in str(source_tag) or "bnb" in str(source_tag) else "solana"}/{address}",
+        "url_dexscreener": "https://dexscreener.com/" + ("bsc" if "bsc" in str(source_tag) or "bnb" in str(source_tag) else "solana") + "/" + address,
     }
     return item
 
@@ -1043,22 +1043,28 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
 
     # 1) Pump.fun boards — primary source for complete/migrated coins
     for board in ("movers", "new"):
-        rows, meta = await _fetch_pump_board(board, limit=100)
+        rows, meta = await _fetch_pump_board(board, limit=40)
         request_count += 1
         stage_meta.append(meta)
         for r in rows:
             raw_rows.append((f"pump:{board}", r))
 
     # 2) DexScreener boosts — supplementary Solana discovery
-    latest_rows, latest_meta = await _fetch_dexscreener_latest_solana()
-    stages.append(latest_meta)
-    for r in latest_rows:
-        raw_rows.append(("dexscreener:latest", r))
+    try:
+        latest_rows, latest_meta = await _fetch_dexscreener_latest_solana()
+        stage_meta.append(latest_meta)
+        for r in latest_rows:
+            raw_rows.append(("dexscreener:latest", r))
+    except Exception as e:
+        stage_meta.append({"stage": "dexscreener_latest", "error": str(e)[:120]})
 
-    bnb_rows, bnb_meta = await _fetch_dexscreener_latest_bnb()
-    stages.append(bnb_meta)
-    for r in bnb_rows:
-        raw_rows.append(("dexscreener:bnb", r))
+    try:
+        bnb_rows, bnb_meta = await _fetch_dexscreener_latest_bnb()
+        stage_meta.append(bnb_meta)
+        for r in bnb_rows:
+            raw_rows.append(("dexscreener:bnb", r))
+    except Exception as e:
+        stage_meta.append({"stage": "dexscreener_bnb", "error": str(e)[:120]})
 
     boost_rows, boost_meta = await _fetch_dexscreener_solana_boosts()
     request_count += 1
@@ -1066,14 +1072,8 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
     for r in boost_rows:
         raw_rows.append(("dexscreener:boosts", r))
 
-    # 3) GeckoTerminal new pools — supplementary (may include non-pump)
-    gecko_rows, gecko_meta = await _fetch_geckoterminal_new_pools()
-    request_count += 1
-    stage_meta.append(gecko_meta)
-    # Gecko rows often lack mint; skip strict normalize unless mint present
-    for r in gecko_rows:
-        if r.get("mint"):
-            raw_rows.append(("geckoterminal:new_pools", r))
+    # 3) GeckoTerminal skipped to stay under Worker subrequest limits
+    stage_meta.append({"stage": "geckoterminal_new_pools", "skipped": True})
 
     # Normalize + filter graduated Solana
     candidates: list[dict] = []
