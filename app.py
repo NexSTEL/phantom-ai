@@ -6,7 +6,7 @@ from hunter import get_token_pairs, scan_latest, kv_diagnostics, build_reference
 from sentinel import assess, assess_pair
 from overmind import analyze, analyze_pair
 
-VERSION = "1.1.6 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
+VERSION = "1.2.0 PUMP.FUN / PUMPSWAP MULTI-SOURCE HUNTER"
 ALLOWED = {
     "eth": "ethereum",
     "ethereum": "ethereum",
@@ -38,7 +38,7 @@ def _fmt_num(v, digits=0):
 
 
 HTML = r"""<!doctype html>
-<html lang="pl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -112,7 +112,7 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
   .detailbox{grid-template-columns:1fr}
   .brand{font-size:20px}
 }
-@media(max-width:560px){.grid{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.grid{grid-template-columns:1fr 1fr} .tablewrap{font-size:12px} td,th{padding:8px 6px}}
 </style>
 </head>
 <body>
@@ -130,9 +130,9 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 
 <section class="grid">
   <div class="card"><div class="label">Status</div><div class="metric" id="m-status">—</div></div>
-  <div class="card"><div class="label">Kandydaci</div><div class="metric" id="m-candidates">—</div></div>
-  <div class="card"><div class="label">Nowe (historia)</div><div class="metric" id="m-new">—</div></div>
-  <div class="card"><div class="label">Źródła / req</div><div class="metric" id="m-reqs">—</div></div>
+  <div class="card"><div class="label">Candidates</div><div class="metric" id="m-candidates">—</div></div>
+  <div class="card"><div class="label">New (history)</div><div class="metric" id="m-new">—</div></div>
+  <div class="card"><div class="label">Sources / req</div><div class="metric" id="m-reqs">—</div></div>
 </section>
 
 <section class="agents">
@@ -142,28 +142,28 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 </section>
 
 <section class="howto panel">
-  <div class="label" data-i18n="howto_title">Jak to działa</div>
+  <div class="label" data-i18n="howto_title">How it works</div>
   <div class="howto-grid">
     <div>
-      <b data-i18n="h1">1. Skan</b>
-      <p data-i18n="h1d">HUNTER pobiera tokeny Solana, które zakończyły bonding curve na Pump.fun i są już na PumpSwap. Szuka w kilku źródłach, deduplikuje i sortuje od najwyższego potencjału.</p>
+      <b data-i18n="h1">1. Scan</b>
+      <p data-i18n="h1d">HUNTER fetches Solana tokens that finished the Pump.fun bonding curve and are already on PumpSwap. It checks multiple sources, deduplicates and ranks by potential.</p>
     </div>
     <div>
-      <b data-i18n="h2">2. Ocena</b>
-      <p data-i18n="h2d">SENTINEL ocenia ryzyko rynkowe (płynność, wolumen, flow). OVERMIND ocenia projekt i narrację na podstawie dostępnych metadanych. Oceny są niezależne.</p>
+      <b data-i18n="h2">2. Analysis</b>
+      <p data-i18n="h2d">SENTINEL scores market risk (liquidity, volume, flow). OVERMIND scores the project and narrative from available metadata. The two are independent.</p>
     </div>
     <div>
       <b data-i18n="h3">3. Ranking</b>
-      <p data-i18n="h3d">Lista jest zawsze posortowana od najbardziej obiecujących (wyższy HUNTER score). Kliknij „rozwiń”, żeby zobaczyć szczegóły, horyzonty czasowe i linki.</p>
+      <p data-i18n="h3d">The list is always sorted from most promising (highest HUNTER score). Expand a row for details, time horizons and links.</p>
     </div>
   </div>
-  <p class="note" style="margin-top:10px" data-i18n="disclaimer">To heurystyki, nie rekomendacje inwestycyjne. Brakujące dane są oznaczane jako niedostępne.</p>
+  <p class="note" style="margin-top:10px" data-i18n="disclaimer">These are heuristics, not investment advice. Missing data is marked as unavailable.</p>
 </section>
 
 <div class="controls">
-  <button class="primary" id="btn-scan" data-i18n="scan">Skanuj teraz</button>
-  <button id="btn-lang" style="padding:10px 16px;font-size:14px;font-weight:700;border:1px solid #00ff41;background:#001100;color:#00ff41">EN</button>
-  <span class="status" id="status">Gotowy</span> <span class="status" id="countdown" style="margin-left:8px;color:#00ff41"></span>
+  <button class="primary" id="btn-scan" data-i18n="scan">Scan now</button>
+  
+  <span class="status" id="status">Ready</span> <span class="status" id="countdown" style="margin-left:8px;color:#00ff41"></span>
 </div>
 
 <div class="tablewrap">
@@ -182,7 +182,7 @@ a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
 </tr>
 </thead>
 <tbody id="tbody">
-<tr><td colspan="9" class="status">Kliknij „Skanuj teraz”, aby pobrać dane na żywo.</td></tr>
+<tr><td colspan="9" class="status">Kliknij „Scan now”, aby pobrać dane na żywo.</td></tr>
 </tbody>
 </table>
 </div>
@@ -235,12 +235,28 @@ function money(v){
 function pct(v){ if(v==null||v==="") return "—"; const n=Number(v); return isFinite(n)? (n>0?"+":"")+n.toFixed(1)+"%":"—"; }
 
 function upsidePct(t){
-  // Heuristic 0-100 "szansa wzrostu" from available scores. Not a calibrated probability.
+  // Heuristic that weights narrative quality and liquidity more heavily.
   const hs = Number(t.hunter_score) || 0;
+  const narr = Number(t.narrative_score) || 0;
+  const liq = Number(t.liquidity_usd) || 0;
   const h = t.horizon_scores || {};
   const short = (h.short_term_1_2d || {}).score || 0;
   const mid = (h.mid_term_3_7d || {}).score || 0;
-  let v = Math.round(hs * 0.45 + short * 0.35 + mid * 0.20);
+
+  // Liquidity bonus (0-20)
+  let liqBonus = 0;
+  if (liq >= 100000) liqBonus = 20;
+  else if (liq >= 25000) liqBonus = 14;
+  else if (liq >= 5000) liqBonus = 8;
+  else if (liq > 0) liqBonus = 3;
+
+  let v = Math.round(
+    hs * 0.30 +
+    narr * 0.30 +
+    short * 0.15 +
+    mid * 0.15 +
+    liqBonus * 0.10
+  );
   if (v < 0) v = 0;
   if (v > 100) v = 100;
   return v;
@@ -326,7 +342,7 @@ function render(data){
     .sort((a,b) => b._up - a._up)
     .slice(0, 30);
   if(!rows.length){
-    tbody.innerHTML = `<tr><td colspan="9" class="error">Brak wyników. ${(data.hunter&&data.hunter.message)|| data.message|| ""}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="error">No results. ${(data.hunter&&data.hunter.message)|| data.message|| ""}</td></tr>`;
     return;
   }
   tbody.innerHTML = rows.map((item,i)=>{
@@ -351,20 +367,20 @@ function render(data){
 
 const i18n = {
   pl: {
-    scan: "Skanuj teraz",
-    status_ready: "Gotowy",
+    scan: "Scan now",
+    status_ready: "Ready",
     status_scanning: "Skanowanie…",
-    placeholder: "Kliknij „Skanuj teraz”, aby pobrać dane na żywo.",
+    placeholder: "Kliknij „Scan now”, aby pobrać dane na żywo.",
     ref_loading: "Ładowanie profilu referencyjnego…",
     results: "wyników",
-    howto_title: "Jak to działa",
-    h1: "1. Skan",
-    h1d: "HUNTER pobiera tokeny Solana, które zakończyły bonding curve na Pump.fun i są już na PumpSwap. Szuka w kilku źródłach, deduplikuje i sortuje od najwyższego potencjału.",
-    h2: "2. Ocena",
-    h2d: "SENTINEL ocenia ryzyko rynkowe (płynność, wolumen, flow). OVERMIND ocenia projekt i narrację na podstawie dostępnych metadanych. Oceny są niezależne.",
+    howto_title: "How it works",
+    h1: "1. Scan",
+    h1d: "HUNTER fetches Solana tokens that finished the Pump.fun bonding curve and are already on PumpSwap. It checks multiple sources, deduplicates and ranks by potential.",
+    h2: "2. Analysis",
+    h2d: "SENTINEL scores market risk (liquidity, volume, flow). OVERMIND scores the project and narrative from available metadata. The two are independent.",
     h3: "3. Ranking",
-    h3d: "Lista jest zawsze posortowana od najbardziej obiecujących (wyższy HUNTER score). Kliknij „rozwiń”, żeby zobaczyć szczegóły, horyzonty czasowe i linki.",
-    disclaimer: "To heurystyki, nie rekomendacje inwestycyjne. Brakujące dane są oznaczane jako niedostępne."
+    h3d: "The list is always sorted from most promising (highest HUNTER score). Expand a row for details, time horizons and links.",
+    disclaimer: "These are heuristics, not investment advice. Missing data is marked as unavailable."
   },
   en: {
     scan: "Scan now",

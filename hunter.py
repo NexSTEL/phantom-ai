@@ -694,10 +694,10 @@ def _normalize_candidate(row: dict, source_tag: str) -> dict[str, Any] | None:
     total = market_score
     if proj["project_data_available"] and proj["project_score"] is not None:
         total = round(
-            market_score * 0.42
-            + (proj["project_score"] or 0) * 0.22
-            + (proj["narrative_score"] or 0) * 0.22
-            + min(100, (_num(proj.get("reply_count")) or 0) * 0.5) * 0.14
+            market_score * 0.38
+            + (proj["project_score"] or 0) * 0.20
+            + (proj["narrative_score"] or 0) * 0.26
+            + min(100, (_num(proj.get("reply_count")) or 0) * 0.6) * 0.16
         )
     total = max(0, min(100, total))
 
@@ -1064,10 +1064,10 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
                 min(
                     100,
                     round(
-                        ms * 0.42
-                        + proj_score * 0.22
-                        + (narr or 0) * 0.22
-                        + min(100, (_num(c.get("reply_count")) or 0) * 0.5) * 0.14
+                        ms * 0.38
+                        + proj_score * 0.20
+                        + (narr or 0) * 0.26
+                        + min(100, (_num(c.get("reply_count")) or 0) * 0.6) * 0.16
                     ),
                 ),
             )
