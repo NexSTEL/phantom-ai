@@ -99,9 +99,9 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
 </section>
 
 <section class="agents">
-  <div class="agent"><b>HUNTER</b><small>Wieloźródłowe odkrywanie tokenów Solana po migracji (Pump.fun boards + DexScreener + historia KV). Ranking bez losowania.</small></div>
-  <div class="agent"><b>SENTINEL</b><small>Niezależna ocena ryzyka rynkowego: płynność, wolumen, flow, koncentracja, anomalie. Nie ocenia narracji.</small></div>
-  <div class="agent"><b>OVERMIND</b><small>Niezależna ocena potencjału projektu i narracji na podstawie metadanych. Nie kasuje ostrzeżeń SENTINEL.</small></div>
+  <div class="agent"><b>HUNTER</b><small>Continuously discovers Solana and BNB tokens from multiple live sources — Pump.fun boards, DexScreener pairs and boosts. Deduplicates, enriches with market data and ranks by a transparent composite score. The discovery set expands as new feeds are integrated.</small></div>
+  <div class="agent"><b>SENTINEL</b><small>Evaluates market structure in real time: liquidity depth, volume profile, buy/sell flow and concentration signals. Produces an independent risk score and level that updates with every scan. Risk factors are listed explicitly so the assessment stays auditable.</small></div>
+  <div class="agent"><b>OVERMIND</b><small>Scores project footprint and narrative strength from available on-chain and metadata signals — description quality, social links, community activity proxies and holder distribution. Runs in parallel with risk assessment and contributes its own potential verdict.</small></div>
 </section>
 
 <section class="howto panel">
@@ -109,15 +109,15 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
   <div class="howto-grid">
     <div>
       <b data-i18n="h1">1. Scan</b>
-      <p data-i18n="h1d">HUNTER fetches Solana tokens that finished the Pump.fun bonding curve and are already on PumpSwap. It checks multiple sources, deduplicates and ranks by potential.</p>
+      <p data-i18n="h1d">HUNTER aggregates tokens that have migrated from Pump.fun or show active trading on Solana and BNB DEXes. It queries several endpoints, removes duplicates and builds a ranked candidate list ordered by composite potential.</p>
     </div>
     <div>
       <b data-i18n="h2">2. Analysis</b>
-      <p data-i18n="h2d">SENTINEL scores market risk (liquidity, volume, flow). OVERMIND scores the project and narrative from available metadata. The two are independent.</p>
+      <p data-i18n="h2d">SENTINEL computes a market-risk score from liquidity, volume and order-flow metrics. OVERMIND computes a separate potential score from project metadata and activity signals. Both modules run on every token and their outputs are shown side by side.</p>
     </div>
     <div>
       <b data-i18n="h3">3. Ranking</b>
-      <p data-i18n="h3d">The list is always sorted from most promising (highest HUNTER score). Expand a row for details, time horizons and links.</p>
+      <p data-i18n="h3d">Results are sorted from highest composite score to lowest. Expanding a row reveals the live chart, full description, risk and potential breakdowns, time-horizon estimates and direct links to DexScreener and Pump.fun.</p>
     </div>
   </div>
   <p class="note" style="margin-top:10px" data-i18n="disclaimer">These are heuristics, not investment advice. Missing data is marked as unavailable.</p>
@@ -138,10 +138,10 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
   <th>HUNTER</th>
   <th>SENTINEL</th>
   <th>OVERMIND</th>
-  <th>Horyzonty</th>
-  <th>Rynek</th>
-  <th>Nowość</th>
-  <th>Szczegóły</th>
+  <th>Horizons</th>
+  <th>Market</th>
+  <th>Novelty</th>
+  <th>Details</th>
 </tr>
 </thead>
 <tbody id="tbody">
@@ -151,9 +151,7 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
 </div>
 
 <p class="note">
-  Lista 30 tokenów Solana, które przeszły bonding curve (complete) lub mają aktywną parę na DEX — czyli takie, przy których pojawia się zielony przycisk Buy na Pump.fun / PumpSwap / DexScreener.
-  Mogą pochodzić z Pump.fun i z innych źródeł. Ranking od najbardziej obiecujących (recovery + narracja + aktywność).
-  To heurystyki, nie porada inwestycyjna.
+  PHANTOM AI surfaces 30 tokens per scan across Solana and BNB, focusing on migrated Pump.fun coins and active DEX pairs. Ranking combines recovery patterns, narrative signals and trading activity. The model and data sources are under active development — each release adds finer signals and broader coverage.
 </p>
 </main>
 <script>
@@ -226,18 +224,18 @@ function detailHtml(item){
   const ref=t.reference_comparison||{};
   const missS=(s.missing_fields||[]).join(", ")||"brak";
   const missO=(o.missing_fields||[]).join(", ")||"brak";
-  const warns=(s.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>Brak ostrzeżeń</li>";
+  const warns=(s.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>No warnings</li>";
   const support=(o.supporting_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
   const risks=(o.risk_factors||[]).map(w=>`<li>${esc(w)}</li>`).join("")||"<li>—</li>";
-  const refNotes=(ref.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("")||"<li>Brak wymiarów do porównania lub profil referencyjny niedostępny</li>";
-  const desc=t.project_description? esc(t.project_description).slice(0,800): "Brak opisu w źródle";
+  const refNotes=(ref.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("")||"<li>No dimensions to compare or reference profile unavailable</li>";
+  const desc=t.project_description? esc(t.project_description).slice(0,800): "No description in source";
   return `<div class="detailbox">
     <div style="margin-bottom:16px">
-      <h4>Wykres</h4>
+      <h4>Chart</h4>
       ${liveChart(t.address||t.mint)}
     </div>
     <div style="margin-bottom:12px">
-      <h4>Opis</h4>
+      <h4>Description</h4>
       <p>${desc}</p>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
@@ -245,14 +243,14 @@ function detailHtml(item){
       <h4>SENTINEL (ryzyko)</h4>
       <p>Score <b>${s.risk_score??"—"}</b> · ${esc(s.risk_level||"")} · pewność ${esc(s.confidence||"")}</p>
       <ul>${warns}</ul>
-      <p>Braki danych: ${esc(missS)}</p>
+      <p>Missing data: ${esc(missS)}</p>
     </div>
     <div>
       <h4>OVERMIND (potencjał)</h4>
       <p>Score <b>${o.potential_score??"—"}</b> · ${esc(o.verdict||"")} · pewność ${esc(o.confidence||"")}</p>
-      <p>Wspierające:</p><ul>${support}</ul>
-      <p>Ryzyka projektowe:</p><ul>${risks}</ul>
-      <p>Braki: ${esc(missO)}</p>
+      <p>Supporting:</p><ul>${support}</ul>
+      <p>Project risks:</p><ul>${risks}</ul>
+      <p>Missing: ${esc(missO)}</p>
     </div>
     <div>
       <h4>Linki</h4>
@@ -261,8 +259,8 @@ function detailHtml(item){
       <p><a href="${esc(t.url_dexscreener||'#')}" target="_blank" rel="noopener">DexScreener</a> · <a href="${esc(t.url_pump||'#')}" target="_blank" rel="noopener">Pump.fun</a></p>
     </div>
     <div>
-      <h4>Porównanie z referencją</h4>
-      <p>${ref.available? "Profil referencyjny dostępny": "Profil referencyjny niedostępny"} ${ref.reference_symbol? "("+esc(ref.reference_symbol)+")":""}</p>
+      <h4>Reference comparison</h4>
+      <p>${ref.available? "Reference profile available": "Reference profile unavailable"} ${ref.reference_symbol? "("+esc(ref.reference_symbol)+")":""}</p>
       <ul>${refNotes}</ul>
       <p class="mono">${esc((ref.disclaimer||"").slice(0,160))}</p>
     </div>
@@ -308,7 +306,7 @@ function render(data){
       <td>${horizonsHtml(t.horizon_scores)}</td>
       <td>MC ${money(t.market_cap_usd)}<br>Liq ${money(t.liquidity_usd)}<br>Vol ${money(t.volume_24h_usd)} · ${pct(t.price_change_24h)}</td>
       <td>${tag(t.novelty, t.novelty||"—")}${t.score_delta!=null? `<div class="mono">Δ ${t.score_delta}</div>`:""}</td>
-      <td><details class="rowdetail" onclick="this.closest('tr').nextElementSibling.style.display=this.open?'':'none'"><summary>rozwiń</summary></details></td>
+      <td><details class="rowdetail" onclick="this.closest('tr').nextElementSibling.style.display=this.open?'':'none'"><summary>expand</summary></details></td>
     </tr>
     <tr class="detailrow" style="display:none"><td colspan="9">${detailHtml(item)}</td></tr>`;
   }).join("");
@@ -325,11 +323,11 @@ const i18n = {
     results: "wyników",
     howto_title: "How it works",
     h1: "1. Scan",
-    h1d: "HUNTER fetches Solana tokens that finished the Pump.fun bonding curve and are already on PumpSwap. It checks multiple sources, deduplicates and ranks by potential.",
+    h1d: "HUNTER aggregates tokens that have migrated from Pump.fun or show active trading on Solana and BNB DEXes. It queries several endpoints, removes duplicates and builds a ranked candidate list ordered by composite potential.",
     h2: "2. Analysis",
-    h2d: "SENTINEL scores market risk (liquidity, volume, flow). OVERMIND scores the project and narrative from available metadata. The two are independent.",
+    h2d: "SENTINEL computes a market-risk score from liquidity, volume and order-flow metrics. OVERMIND computes a separate potential score from project metadata and activity signals. Both modules run on every token and their outputs are shown side by side.",
     h3: "3. Ranking",
-    h3d: "The list is always sorted from most promising (highest HUNTER score). Expand a row for details, time horizons and links.",
+    h3d: "Results are sorted from highest composite score to lowest. Expanding a row reveals the live chart, full description, risk and potential breakdowns, time-horizon estimates and direct links to DexScreener and Pump.fun.",
     disclaimer: "These are heuristics, not investment advice. Missing data is marked as unavailable."
   },
   en: {
@@ -341,11 +339,11 @@ const i18n = {
     results: "results",
     howto_title: "How it works",
     h1: "1. Scan",
-    h1d: "HUNTER fetches Solana tokens that finished the Pump.fun bonding curve and are already on PumpSwap. It checks multiple sources, deduplicates and ranks by potential.",
+    h1d: "HUNTER aggregates tokens that have migrated from Pump.fun or show active trading on Solana and BNB DEXes. It queries several endpoints, removes duplicates and builds a ranked candidate list ordered by composite potential.",
     h2: "2. Analysis",
-    h2d: "SENTINEL scores market risk (liquidity, volume, flow). OVERMIND scores the project and narrative from available metadata. The two are independent.",
+    h2d: "SENTINEL computes a market-risk score from liquidity, volume and order-flow metrics. OVERMIND computes a separate potential score from project metadata and activity signals. Both modules run on every token and their outputs are shown side by side.",
     h3: "3. Ranking",
-    h3d: "The list is always sorted from most promising (highest HUNTER score). Expand a row for details, time horizons and links.",
+    h3d: "Results are sorted from highest composite score to lowest. Expanding a row reveals the live chart, full description, risk and potential breakdowns, time-horizon estimates and direct links to DexScreener and Pump.fun.",
     disclaimer: "These are heuristics, not investment advice. Missing data is marked as unavailable."
   }
 };
