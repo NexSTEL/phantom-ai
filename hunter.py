@@ -1084,17 +1084,26 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
     # 3) GeckoTerminal skipped to stay under Worker subrequest limits
     stage_meta.append({"stage": "geckoterminal_new_pools", "skipped": True})
 
-    # Normalize + filter graduated Solana
+    # Normalize + stronger dedup (address + symbol+chain)
     candidates: list[dict] = []
     seen_addr: set[str] = set()
+    seen_sym: set[str] = set()
     for source_tag, row in raw_rows:
         item = _normalize_candidate(row, source_tag)
         if not item:
             continue
-        addr = item["address"]
-        if addr in seen_addr:
+        addr = (item.get("address") or "").lower()
+        sym = (item.get("symbol") or "").upper().strip()
+        chain = item.get("chain") or ""
+        key_sym = f"{chain}:{sym}"
+        if not addr or addr in seen_addr:
+            continue
+        # Skip exact symbol+chain duplicates (common with multi-source)
+        if sym and key_sym in seen_sym:
             continue
         seen_addr.add(addr)
+        if sym:
+            seen_sym.add(key_sym)
         candidates.append(item)
 
     # Enrich top candidates with DexScreener live pair stats
@@ -1192,14 +1201,14 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
 
     candidates.sort(key=rank_key, reverse=True)
 
-    # Balance chains: aim for mixed Solana + BNB results
+    # Prefer BNB heavily: take as many BNB as available, fill rest with SOL
     sol = [c for c in candidates if c.get("chain") == "solana"]
     bnb = [c for c in candidates if c.get("chain") == "bsc"]
     target = max(1, min(int(limit), 50))
-    bnb_quota = min(len(bnb), max(12, target // 2))
-    sol_quota = target - bnb_quota
-    selected = bnb[:bnb_quota] + sol[:sol_quota]
-    # fill remaining if one side is short
+    # Take up to 70% BNB if available
+    bnb_take = min(len(bnb), int(target * 0.7))
+    sol_take = target - bnb_take
+    selected = bnb[:bnb_take] + sol[:sol_take]
     if len(selected) < target:
         extra = [c for c in candidates if c not in selected]
         selected.extend(extra[: target - len(selected)])
