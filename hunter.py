@@ -813,35 +813,44 @@ async def _fetch_dexscreener_latest_solana() -> tuple[list[dict], dict]:
 
 
 async def _fetch_dexscreener_latest_bnb() -> tuple[list[dict], dict]:
-    url = f"{DEXSCREENER_API}/latest/dex/search?q=BNB"
-    status, payload = await _fetch_json(url)
-    meta = {"stage": "dexscreener_latest_bnb", "http_status": status, "count": 0}
+    """Broader BNB discovery: multiple search queries + recent pairs."""
+    queries = ["BNB", "bsc", "pancakeswap", "four.meme", "flap"]
     out: list[dict] = []
-    if status != 200 or not isinstance(payload, dict):
-        return out, meta
-    pairs = payload.get("pairs") or []
-    for pair in pairs[:30]:
-        if not isinstance(pair, dict):
+    seen = set()
+    meta = {"stage": "dexscreener_latest_bnb", "queries": queries, "count": 0, "http_statuses": []}
+    for q in queries:
+        url = f"{DEXSCREENER_API}/latest/dex/search?q={quote(q)}"
+        status, payload = await _fetch_json(url)
+        meta["http_statuses"].append(status)
+        if status != 200 or not isinstance(payload, dict):
             continue
-        if (pair.get("chainId") or "").lower() not in ("bsc", "bnb"):
-            continue
-        base = pair.get("baseToken") or {}
-        addr = base.get("address")
-        if not addr:
-            continue
-        out.append({
-            "mint": addr,
-            "chain_id": "bsc",
-            "symbol": base.get("symbol") or "",
-            "name": base.get("name") or base.get("symbol") or "",
-            "liquidity_usd": _num((pair.get("liquidity") or {}).get("usd")),
-            "volume_24h_usd": _num((pair.get("volume") or {}).get("h24")),
-            "price_change_24h": _num((pair.get("priceChange") or {}).get("h24")),
-            "price_usd": _num(pair.get("priceUsd")),
-            "complete": False,
-            "launchpad": "dex-bnb",
-            "_dex_pair": True,
-        })
+        for pair in (payload.get("pairs") or [])[:40]:
+            if not isinstance(pair, dict):
+                continue
+            if (pair.get("chainId") or "").lower() not in ("bsc", "bnb"):
+                continue
+            base = pair.get("baseToken") or {}
+            addr = (base.get("address") or "").lower()
+            if not addr or addr in seen:
+                continue
+            seen.add(addr)
+            out.append({
+                "mint": base.get("address"),
+                "chain_id": "bsc",
+                "symbol": base.get("symbol") or "",
+                "name": base.get("name") or base.get("symbol") or "",
+                "liquidity_usd": _num((pair.get("liquidity") or {}).get("usd")),
+                "volume_24h_usd": _num((pair.get("volume") or {}).get("h24")),
+                "price_change_24h": _num((pair.get("priceChange") or {}).get("h24")),
+                "price_usd": _num(pair.get("priceUsd")),
+                "complete": False,
+                "launchpad": "dex-bnb",
+                "_dex_pair": True,
+            })
+            if len(out) >= 40:
+                break
+        if len(out) >= 40:
+            break
     meta["count"] = len(out)
     return out, meta
 
@@ -1182,13 +1191,25 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
         )
 
     candidates.sort(key=rank_key, reverse=True)
-    selected = candidates[: max(1, min(int(limit), 50))]
+
+    # Balance chains: aim for mixed Solana + BNB results
+    sol = [c for c in candidates if c.get("chain") == "solana"]
+    bnb = [c for c in candidates if c.get("chain") == "bsc"]
+    target = max(1, min(int(limit), 50))
+    bnb_quota = min(len(bnb), max(8, target // 3))
+    sol_quota = target - bnb_quota
+    selected = bnb[:bnb_quota] + sol[:sol_quota]
+    # fill remaining if one side is short
+    if len(selected) < target:
+        extra = [c for c in candidates if c not in selected]
+        selected.extend(extra[: target - len(selected)])
+    selected = selected[:target]
 
     status = "success" if selected else "empty"
     return {
         "agent": "HUNTER",
         "source": "multi:pump.fun+dexscreener(+gecko)",
-        "network": "solana",
+        "network": "multi",
         "status": status,
         "results_count": len(selected),
         "unique_candidates": len(candidates),
@@ -1269,7 +1290,7 @@ async def scan_latest(chain_id=None, limit: int = 30) -> dict[str, Any]:
         return {
             "agent": "HUNTER",
             "source": "multi",
-            "network": "solana",
+            "network": "multi",
             "status": "error",
             "message": str(exc)[:240],
             "tokens": [],

@@ -85,6 +85,15 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
   <p>Multi-source token intelligence · Solana & BNB</p>
 </div>
 
+<div style="max-width:760px;margin:16px auto 8px;text-align:left;color:#c8d4e8;line-height:1.55;font-size:15px">
+  <p style="margin:0 0 10px"><b>Phantom AI</b> is an advanced token intelligence scanner that analyzes projects on Solana and BNB in real time, identifying those with the highest growth potential after migrating from the bonding curve.</p>
+  <p style="margin:0 0 10px">The system combines data from multiple sources — liquidity, narrative, community activity, and price dynamics — to deliver a clear probability of upside and a ranking of the strongest positions.</p>
+  <p style="margin:0 0 10px">Instead of noise and chaos, Phantom AI filters the market and surfaces only tokens that have already passed the key stage and show real signals of recovery or trend continuation.</p>
+  <p style="margin:0 0 10px">Live charts and detailed descriptions give users a complete picture in one place — without jumping between dozens of tools.</p>
+  <p style="margin:0 0 10px">Built for those who want to make decisions based on data rather than hype, and gain an edge where others are still searching.</p>
+  <p style="margin:0"><b>Roadmap:</b> In the next phases we will expand the analysis engine with deeper predictive models and broader chain coverage so Phantom AI can identify high-potential tokens with even greater accuracy. We will add advanced alerts and personalized filters that let users track only the projects that best match their strategy. The platform will be continuously developed toward fuller automation and higher scanning effectiveness.</p>
+</div>
+
 <div style="text-align:center;margin:24px 0">
   <video controls playsinline style="max-width:100%;width:640px;border-radius:16px;border:1px solid #1a2540">
     <source src="https://raw.githubusercontent.com/NexSTEL/phantom-ai/main/phantom-demo.mp4" type="video/mp4">
