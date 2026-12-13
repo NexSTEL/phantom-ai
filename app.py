@@ -88,6 +88,13 @@ th{color:var(--muted);font-weight:600;background:#0a1020}
 <div style="display:flex;justify-content:center;align-items:flex-start;gap:20px;flex-wrap:wrap;margin:12px 0 20px">
   <iframe src="https://dexscreener.com/bsc/0x0bd51f5dee0429d5a8e7dd280fd5fbdf66574444?embed=1&theme=dark&trades=0&info=0" style="width:100%;max-width:560px;height:380px;border:0;border-radius:16px;background:#070a12"></iframe>
 </div>
+<div style="text-align:center;margin:8px 0 20px">
+  <a href="https://four.meme/en/token/0x0bd51f5dee0429d5a8e7dd280fd5fbdf66574444" target="_blank" style="display:inline-block;background:linear-gradient(90deg,#4f8cff,#7b5cff);color:#fff;padding:12px 28px;border-radius:12px;font-weight:700;text-decoration:none;font-size:16px">Buy $PAI</a>
+  <p style="margin:8px 0 0;color:#8aa0c0;font-size:13px">The token that powers Phantom AI</p>
+</div>
+<div style="text-align:center;margin:8px 0 20px">
+  <a href="https://four.meme/en/token/0x0bd51f5dee0429d5a8e7dd280fd5fbdf66574444" target="_blank" style="color:#7aa2ff;text-decoration:none;font-weight:600">View $PAI on four.meme →</a>
+</div>
 
 <div style="max-width:760px;margin:16px auto 8px;text-align:left;color:#c8d4e8;line-height:1.55;font-size:15px">
   <p style="margin:0 0 10px"><b>Phantom AI</b> is an advanced token intelligence scanner that analyzes projects on Solana and BNB in real time, identifying those with the highest growth potential after migrating from the bonding curve.</p>
