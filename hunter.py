@@ -814,7 +814,7 @@ async def _fetch_dexscreener_latest_solana() -> tuple[list[dict], dict]:
 
 async def _fetch_dexscreener_latest_bnb() -> tuple[list[dict], dict]:
     """Broader BNB discovery: multiple search queries + recent pairs."""
-    queries = ["BNB", "bsc", "pancakeswap", "four.meme", "flap"]
+    queries = ["BNB", "bsc", "pancakeswap", "four.meme", "flap", "cake", "binance", "bnbchain", "fourmeme"]
     out: list[dict] = []
     seen = set()
     meta = {"stage": "dexscreener_latest_bnb", "queries": queries, "count": 0, "http_statuses": []}
@@ -1196,7 +1196,7 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
     sol = [c for c in candidates if c.get("chain") == "solana"]
     bnb = [c for c in candidates if c.get("chain") == "bsc"]
     target = max(1, min(int(limit), 50))
-    bnb_quota = min(len(bnb), max(8, target // 3))
+    bnb_quota = min(len(bnb), max(12, target // 2))
     sol_quota = target - bnb_quota
     selected = bnb[:bnb_quota] + sol[:sol_quota]
     # fill remaining if one side is short
