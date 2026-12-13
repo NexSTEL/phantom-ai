@@ -814,7 +814,7 @@ async def _fetch_dexscreener_latest_solana() -> tuple[list[dict], dict]:
 
 async def _fetch_dexscreener_latest_bnb() -> tuple[list[dict], dict]:
     """Broader BNB discovery: multiple search queries + recent pairs."""
-    queries = ["BNB", "bsc", "pancakeswap", "four.meme", "flap", "cake", "binance", "bnbchain", "fourmeme"]
+    queries = ["bsc", "four.meme"]
     out: list[dict] = []
     seen = set()
     meta = {"stage": "dexscreener_latest_bnb", "queries": queries, "count": 0, "http_statuses": []}
@@ -1045,6 +1045,44 @@ def _apply_history(item: dict, history: dict) -> dict:
 # Main scan
 # ---------------------------------------------------------------------------
 
+
+async def _fetch_geckoterminal_bnb() -> tuple[list[dict], dict]:
+    """Fallback BNB discovery via GeckoTerminal."""
+    url = f"{GECKO_API}/networks/bsc/new_pools?page=1"
+    status, payload = await _fetch_json(url)
+    meta = {"stage": "geckoterminal_bnb", "http_status": status, "count": 0}
+    out: list[dict] = []
+    if status != 200 or not isinstance(payload, dict):
+        return out, meta
+    data = payload.get("data") or []
+    for pool in data[:25]:
+        if not isinstance(pool, dict):
+            continue
+        attrs = pool.get("attributes") or {}
+        rel = pool.get("relationships") or {}
+        base_data = (rel.get("base_token") or {}).get("data") or {}
+        raw_id = base_data.get("id", "")
+        addr = raw_id.split("_")[-1] if "_" in raw_id else raw_id
+        if not addr:
+            continue
+        name = attrs.get("name") or ""
+        symbol = name.split("/")[0].strip() if "/" in name else name[:12]
+        out.append({
+            "mint": addr,
+            "chain_id": "bsc",
+            "symbol": symbol,
+            "name": name or symbol,
+            "liquidity_usd": _num(attrs.get("reserve_in_usd")),
+            "volume_24h_usd": _num((attrs.get("volume_usd") or {}).get("h24") if isinstance(attrs.get("volume_usd"), dict) else attrs.get("volume_usd")),
+            "price_change_24h": None,
+            "price_usd": _num(attrs.get("base_token_price_usd")),
+            "complete": False,
+            "launchpad": "gecko-bnb",
+            "_dex_pair": True,
+        })
+    meta["count"] = len(out)
+    return out, meta
+
 async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
     request_count = 0
     stage_meta: list[dict] = []
@@ -1075,6 +1113,16 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
     except Exception as e:
         stage_meta.append({"stage": "dexscreener_bnb", "error": str(e)[:120]})
 
+    # GeckoTerminal BNB fallback when DexScreener is rate-limited
+    if sum(1 for tag, _ in raw_rows if "bnb" in tag) < 5:
+        try:
+            g_rows, g_meta = await _fetch_geckoterminal_bnb()
+            stage_meta.append(g_meta)
+            for r in g_rows:
+                raw_rows.append(("gecko:bnb", r))
+        except Exception as e:
+            stage_meta.append({"stage": "gecko_bnb", "error": str(e)[:120]})
+
     boost_rows, boost_meta = await _fetch_dexscreener_solana_boosts()
     request_count += 1
     stage_meta.append(boost_meta)
@@ -1092,13 +1140,16 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
         item = _normalize_candidate(row, source_tag)
         if not item:
             continue
-        addr = (item.get("address") or "").lower()
+        addr = (item.get("address") or "").strip().lower()
+        # Normalize address for consistent dedup
+        item["address"] = addr
+        item["mint"] = addr
         sym = (item.get("symbol") or "").upper().strip()
         chain = item.get("chain") or ""
         key_sym = f"{chain}:{sym}"
         if not addr or addr in seen_addr:
             continue
-        # Skip exact symbol+chain duplicates (common with multi-source)
+        # Skip exact symbol+chain duplicates
         if sym and key_sym in seen_sym:
             continue
         seen_addr.add(addr)
@@ -1200,6 +1251,17 @@ async def _scan_tokens(limit: int = 15) -> dict[str, Any]:
         )
 
     candidates.sort(key=rank_key, reverse=True)
+
+    # Final dedup: drop tokens with identical market fingerprint (same liq+vol+mc)
+    seen_fp: set[str] = set()
+    unique: list[dict] = []
+    for c in candidates:
+        fp = f"{c.get('chain')}:{round(_num(c.get('liquidity_usd')) or 0, 0)}:{round(_num(c.get('volume_24h_usd')) or 0, 0)}:{round(_num(c.get('market_cap_usd')) or 0, 0)}:{c.get('symbol','')}"
+        if fp in seen_fp and (c.get('liquidity_usd') or 0) > 0:
+            continue
+        seen_fp.add(fp)
+        unique.append(c)
+    candidates = unique
 
     # Prefer BNB heavily: take as many BNB as available, fill rest with SOL
     sol = [c for c in candidates if c.get("chain") == "solana"]
