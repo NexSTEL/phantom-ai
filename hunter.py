@@ -423,18 +423,24 @@ def _market_score(row: dict, graduated: bool) -> tuple[float, list[str], list[st
 
     age_h = _num(_first(row, "age_hours"))
     if change is not None:
-        if 3 <= change <= 40:
-            score += 10
-        elif 0 < change < 3:
-            score += 3
-        elif 40 < change <= 80:
-            score += 2
-        elif change > 120 or change < -20:
-            score -= 10
-        # Recovery pattern: graduated, not brand new, positive move with volume
-        if age_h is not None and 6 <= age_h <= 168 and change > 5 and vol is not None and vol > 15000:
+        if 8 <= change <= 35:
+            score += 14
+            evidence.append("Controlled positive momentum")
+        elif 3 <= change < 8:
             score += 8
-            evidence.append("Post-graduation recovery momentum")
+        elif 35 < change <= 60:
+            score += 4
+        elif change > 100 or change < -15:
+            score -= 12
+            evidence.append("Extreme or negative move")
+        # Strong recovery pattern
+        if age_h is not None and 12 <= age_h <= 96 and 5 <= change <= 50 and vol is not None and vol > 20000:
+            score += 12
+            evidence.append("Strong post-graduation recovery")
+        # Early accumulation signal
+        if buys is not None and sells is not None and buys > sells * 1.3 and vol is not None and vol > 10000:
+            score += 8
+            evidence.append("Buy pressure exceeding sells")
     else:
         missing.append("price_change_24h")
 
